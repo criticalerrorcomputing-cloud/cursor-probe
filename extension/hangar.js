@@ -62,7 +62,62 @@ function addChristmas(asset) {
   christmas = asset;
   if (!ships.includes("christmas")) ships.push("christmas");
   fleet.christmas = "Christmas Probe";
-  get("#pack").textContent = "Christmas Probe ✓";
+  get("#quick-buy").textContent = "Use skin";
+  get("#buy").textContent = "Use Christmas Probe";
+  get("#terms").textContent = "Installed";
+  get("#delivery").textContent = "Select this skin to fly it from the hangar.";
+  get("#restore").textContent = "Reimport skin";
+}
+
+function showGallery(open) {
+  get("#hangar").hidden = open;
+  get("#gallery").hidden = !open;
+  get(open ? "#back" : "#skins").focus();
+}
+
+async function buySkin() {
+  if (christmas) {
+    await select("christmas");
+    showGallery(false);
+    launch.focus();
+    return;
+  }
+  const store = "https://www.criticalerrorcomputing.com";
+  const variant = 57648580493476;
+  const status = get("#cart-status");
+  const buttons = document.querySelectorAll(".buy");
+  showGallery(true);
+  status.hidden = false;
+  status.textContent = "Checking availability…";
+  buttons.forEach(b => b.disabled = true);
+  try {
+    // Only contact the store on Buy. Check the public listing, since a
+    // draft variant can still be marked available in Shopify Admin.
+    const response = await fetch(store + "/products/cursor-probe-christmas.js", {
+      credentials:"omit", referrerPolicy:"no-referrer", cache:"no-store",
+      signal:AbortSignal.timeout(8000)
+    });
+    if (response.status === 404) {
+      status.textContent = "Coming soon. This skin isn’t on sale yet.";
+      return;
+    }
+    if (!response.ok) throw new Error("Store unavailable");
+    const product = await response.json();
+    const item = product.variants.find(v => v.id === variant);
+    if (!item?.available || item.price !== 100) {
+      status.textContent = "This skin is currently unavailable at $1.";
+      return;
+    }
+    // Shopify's storefront flag lands on the cart with one skin.
+    const url = store + "/cart/" + variant + ":1?storefront=true";
+    if (installed) await chrome.tabs.create({ url });
+    else location.assign(url);
+    status.hidden = true;
+  } catch {
+    status.textContent = "Couldn’t reach the CEC store. Try again.";
+  } finally {
+    buttons.forEach(b => b.disabled = false);
+  }
 }
 
 function setupControls() {
@@ -78,14 +133,21 @@ function setupControls() {
     if (preview) cursorProbe.configure(settings);
     if (installed) await chrome.storage.local.set({ [key]:settings[key] });
   };
-  get("#skins").hidden = params.has("skins");
+  get(".packs").hidden = params.has("skins");
   get("#import").hidden = !params.has("skins");
-  get("#skins").onclick = () => {
-    if (installed) chrome.tabs.create({ url:chrome.runtime.getURL("hangar.html?skins=1") });
-    else {
-      get("#skins").hidden = true;
-      get("#import").hidden = false;
-    }
+  get("#skins").onclick = () => showGallery(true);
+  get("#back").onclick = () => showGallery(false);
+  get("#quick-buy").onclick = get("#buy").onclick = buySkin;
+  const views = document.querySelectorAll(".views button");
+  for (const view of views) view.onclick = () => {
+    get("#portrait").className = view.className;
+    views.forEach(b => b.setAttribute("aria-pressed", String(b === view)));
+  };
+  get("#restore").onclick = () => {
+    if (installed) return chrome.tabs.create({ url:chrome.runtime.getURL("hangar.html?skins=1") });
+    showGallery(false);
+    get("#import").hidden = false;
+    get("#file").click();
   };
   get("#choose").onclick = () => get("#file").click();
   get("#file").onchange = async event => {

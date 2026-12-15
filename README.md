@@ -43,13 +43,17 @@ Both versions of Probe share the 13,388-triangle CEC hull to keep the painted pa
 
 ## Optional skins
 
-All 11 ships are free. The optional **Christmas Probe** pack is a one-time $1 USD download when available through the CEC store. Open **Skins** to check availability. After purchase, save the original `.cecskin.json` from your order email. Open **Skins → Import skin** in the extension and choose that file. It adds Christmas Probe to the ship picker. Keep the file to reinstall on another device.
+All 11 ships are free. Click **Skins** in the popup to see Christmas Probe from three angles. **Buy · $1** checks the CEC listing and, when available, opens the Shopify cart with one Christmas Probe skin. Review your cart before paying. The extension shows a message if the skin is unavailable.
+
+![Christmas Probe preview and purchase controls](skins.png)
+
+After purchase, save the original `.cecskin.json` from your order email. Open **Skins → Import skin** in the extension and choose that file. It adds Christmas Probe to the ship picker. **Use skin** then replaces the Buy button. Keep the file to reinstall on another device.
 
 The extension checks the file's SHA-256 digest before reading its model and textures. The file stays in local extension storage. The standalone HTML preview keeps imports only until you close or refresh it. No payment details enter the extension.
 
 ## How it works
 
-The extension runs only when launched in a tab. Chrome protects its own pages and the Web Store from extension injection. Reloading or leaving the document ends the flight. Your ship, speed and exploration settings are saved locally. There is no analytics code or remote asset loading.
+The extension runs only when launched in a tab. Chrome protects its own pages and the Web Store from extension injection. Reloading or leaving the document ends the flight. Your ship, speed and exploration settings are saved locally. There is no analytics code. Previews are bundled locally. Only **Buy** contacts the CEC store, first checking the public listing without cookies or page information and then opening your cart in a new tab.
 
 The free models, textures and targeting artwork are packaged with the extension. A small canvas renderer draws the ship when its orientation changes. Movement uses elapsed time independently of pose rendering.
 

@@ -204,10 +204,79 @@ test("unpacked extension on a local page", async t => {
     assert.equal(await invoke("launch", "christmas"), "christmas");
     assert.equal(await ship.evaluate(c => c.width), 280);
     assert.equal(await invoke("toggle"), null);
+    const owned = await context.newPage();
+    await owned.goto(new URL("hangar.html", worker.url()).href);
+    await owned.waitForSelector("#launch:enabled");
+    await owned.click("#next");
+    await owned.waitForSelector("#launch:enabled");
+    await owned.click("#skins");
+    assert.equal(await owned.textContent("#buy"), "Use Christmas Probe");
+    await owned.click("#buy");
+    await owned.waitForSelector("#launch:enabled");
+    assert.equal(await owned.textContent("h1"), "Christmas Probe");
     console.log("Verified Christmas file import, persistence, preview and website launch");
   }
   assert.deepEqual(errors, []);
   console.log("Launched and switched", ids.length, "ships");
+});
+
+test("skin previews stay local and Buy opens one available skin in the CEC cart", async t => {
+  const context = await chromium.launchPersistentContext("", {
+    ...browserOptions, headless:true, ignoreDefaultArgs:["--disable-extensions"],
+    args:["--disable-extensions-except="+source, "--load-extension="+source],
+    viewport:{width:320,height:600}
+  });
+  t.after(() => context.close());
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const page = context.pages()[0];
+  page.setDefaultTimeout(5000);
+  const listing = "https://www.criticalerrorcomputing.com/products/cursor-probe-christmas.js";
+  const cart = "https://www.criticalerrorcomputing.com/cart/57648580493476:1?storefront=true";
+  const calls = [];
+  let item;
+  await context.route(/^https:\/\//, route => {
+    const req = route.request();
+    calls.push(req.url());
+    if (req.url() !== listing) return route.abort();
+    return route.fulfill({status:item ? 200 : 404,headers:{"Access-Control-Allow-Origin":"*"},
+      json:{variants:item ? [item] : []}});
+  });
+  await page.goto(new URL("hangar.html", worker.url()).href);
+  await page.waitForSelector("#launch:enabled");
+  // Chrome can start tabs.create navigations before Playwright can intercept
+  // them. Capture the exact destination without touching a shopper's cart.
+  await page.evaluate(() => {
+    window.destinations = [];
+    chrome.tabs.create = async ({url}) => { window.destinations.push(url); };
+  });
+  assert((await page.locator("main").boundingBox()).height <= 600);
+  await page.click("#skins");
+  const portrait = page.locator("#portrait");
+  assert(await portrait.evaluate(el => getComputedStyle(el).backgroundImage.startsWith('url("data:image/webp')));
+  for (const angle of ["front","side"]) {
+    await page.click(".views ."+angle);
+    assert(await portrait.evaluate((el,angle) => el.classList.contains(angle),angle));
+  }
+  assert.deepEqual(calls, []);
+  await page.click("#buy");
+  await page.getByText(/Coming soon/).waitFor();
+  assert((await page.locator("main").boundingBox()).height <= 600);
+  for (item of [{id:57648580493476,available:false,price:100},
+    {id:1,available:true,price:100},{id:57648580493476,available:true,price:500}]) {
+    await page.click("#buy");
+    await page.waitForSelector("#buy:enabled");
+    assert.match(await page.textContent("#cart-status"),/unavailable/);
+  }
+  assert.deepEqual(calls,Array(4).fill(listing));
+  assert.deepEqual(await page.evaluate(() => destinations), []);
+  item = {id:57648580493476,available:true,price:100};
+  for (const button of ["#buy","#quick-buy"]) {
+    if (button === "#quick-buy") await page.click("#back");
+    await page.click(button);
+    await page.waitForSelector("#buy:enabled");
+  }
+  assert.deepEqual(calls.slice(4),[listing,listing]);
+  assert.deepEqual(await page.evaluate(() => destinations), [cart,cart]);
 });
 
 async function trailColor(trail) {
