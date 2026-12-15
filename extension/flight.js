@@ -84,8 +84,8 @@ globalThis.cursorProbe = (() => {
 
   // Measure the wake along the actual path so changing cruise speed or
   // display refresh rate doesn't change its length. Fade it on touchdown.
-  function createTrail(canvas, ports) {
-    const length = 116, radius = length*2+48;
+  function createTrail(canvas, ports, size = 1) {
+    const length = 116*size, radius = Math.ceil(length*2+48*size);
     const samples = [];
     canvas.hidden = true;
     const scale = Math.min(devicePixelRatio || 1, 2);
@@ -94,8 +94,9 @@ globalThis.cursorProbe = (() => {
     const ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
     ctx.lineCap = "round";
-    const width = Math.min(1, Math.sqrt(2/ports.length));
-    const project = (x,y) => ports.map(p => [x+p.x*80*.91, y+p.y*80*.91]);
+    const width = Math.min(1, Math.sqrt(2/ports.length))*Math.sqrt(size);
+    const hull = 80*.91*size;
+    const project = (x,y) => ports.map(p => [x+p.x*hull, y+p.y*hull]);
     let distance = 0, head, gold = false;
     return (now, x, y, boosting, dx, dy) => {
       const travel = Math.hypot(dx,dy);
@@ -306,8 +307,9 @@ globalThis.cursorProbe = (() => {
     // Copy the leader's last raster only on pose changes. A damped heading
     // lets both escorts bank around turns without two extra 3D renders.
     let course = Math.atan2(y-sy, x-sx), wingPose;
-    function formation(dx, dy, dt, boosting) {
-      if (!wingmen) return;
+    function formation(now, dx, dy, dt, boosting) {
+      if (!wingmen) return false;
+      let trailing = false;
       if (dx || dy) {
         const change = Math.atan2(dy,dx)-course;
         course += Math.atan2(Math.sin(change), Math.cos(change))*(1-Math.exp(-dt*10));
@@ -335,12 +337,27 @@ globalThis.cursorProbe = (() => {
         const ease = node.hidden || (!dx && !dy) ? 1 : 1-Math.exp(-dt*14);
         wing.x = (wing.x || 0)*(1-ease) + ox*ease;
         wing.y = (wing.y || 0)*(1-ease) + oy*ease;
-        place(node, inset(sx+wing.x, innerWidth, 22), inset(sy+wing.y, innerHeight, 22));
+        const px = inset(sx+wing.x, innerWidth, 22), py = inset(sy+wing.y, innerHeight, 22);
+        place(node, px, py);
+        // Share the leader's projected nozzles, but sample each escort's
+        // own path through turns and edge tucks. Ignore unpowered moves.
+        if (!wing.showTrail) {
+          wing.trail = element("canvas", "wing-trail");
+          root.insertBefore(wing.trail, wings[0].node);
+          wing.showTrail = createTrail(wing.trail, ports, 42/(isProbe ? 104 : 80));
+        }
+        const moving = !node.hidden && (dx || dy);
+        if (wing.showTrail(now, px, py, boosting, moving ? px-wing.px : 0, moving ? py-wing.py : 0)) {
+          trailing = true;
+        }
+        wing.px = px;
+        wing.py = py;
         node.classList.toggle("gold", boosting);
         node.classList.toggle("asleep", sleeping);
         node.hidden = false;
       }
       wingPose = painted;
+      return trailing;
     }
 
     // Pick a mood and a short observation. The two halves of each group
@@ -368,7 +385,7 @@ globalThis.cursorProbe = (() => {
       ]
     };
     const pick = list => list[Math.floor(Math.random()*list.length)];
-    let lastMood = "", sleeping = false, songs = 0, petAt = null, petTimer;
+    let lastMood = "", sleeping = false, petAt = null, petTimer;
     function quip() {
       const seasonal = asset.skin === "christmas" || new Date().getMonth() === 11;
       const moods = Object.keys(chatter).filter(m => m !== lastMood && (seasonal || m !== "festive"));
@@ -385,7 +402,8 @@ globalThis.cursorProbe = (() => {
       ]);
       return chatter[lastMood].map(pick).join(" ");
     }
-    let trip = null, timer = 0;
+    let trip = null, timer = 0, patrolStart = 0, remarks = 0;
+    const nextRemark = () => patrolStart + (remarks+1)*15000;
     function later(delay, action) {
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -394,7 +412,29 @@ globalThis.cursorProbe = (() => {
         if (!document.hidden && explore && !arrowsOnly) action();
       }, delay);
     }
-    function wander(song = false) {
+    function patrol() {
+      patrolStart = performance.now();
+      remarks = 0;
+      wander();
+    }
+    function depart() {
+      const distance = Math.hypot(trip.x-sx, trip.y-sy);
+      const velocity = SHIP_SPEED*speed*.36;
+      // Integrate a half-second ramp at each end, leaving a steady glide
+      // in between. Short hops use two shorter ramps without a hard stop.
+      const ramp = Math.min(distance, velocity*.5);
+      const limit = trip.nap ? Infinity : Math.max(0,(nextRemark()-performance.now())/1000);
+      const fraction = Math.min(1, limit*velocity/(distance+ramp || 1));
+      trip.x = sx + (trip.x-sx)*fraction;
+      trip.y = sy + (trip.y-sy)*fraction;
+      if (fraction < 1) delete trip.topic;
+      trip.ramp = ramp*fraction;
+      trip.duration = (distance+ramp)*fraction;
+      trip.progress = 0;
+      bubble.hidden = true;
+      wake();
+    }
+    function wander() {
       const angle = Math.random()*Math.PI*2;
       const length = 190 + Math.random()*160;
       const dest = (pos, delta, size, pad) => {
@@ -402,8 +442,8 @@ globalThis.cursorProbe = (() => {
         return Math.abs(next-pos) < Math.abs(delta)*.5 ? inset(pos-delta, size, pad) : next;
       };
       trip = { x:dest(sx, Math.cos(angle)*length, innerWidth, 130),
-               y:dest(sy, Math.sin(angle)*length, innerHeight, 105), song };
-      if (!song) {
+               y:dest(sy, Math.sin(angle)*length, innerHeight, 105) };
+      if (remarks%2 === 0) {
         // A few point samples once per trip. Only inspect element type.
         for (let i=0; i<4; i++) {
           const px = inset(i ? Math.random()*innerWidth : trip.x, innerWidth, 130);
@@ -414,13 +454,12 @@ globalThis.cursorProbe = (() => {
           if (topic) { trip = {x:px,y:py,topic}; break; }
         }
       }
-      bubble.hidden = true;
-      wake();
+      depart();
     }
     function nap() {
       trip = { x:inset(sx < innerWidth/2 ? 90 : innerWidth-90,innerWidth,60),
         y:inset(innerHeight-75,innerHeight,60), nap:true };
-      wake();
+      depart();
     }
     function lightUp() {
       sleeping = false;
@@ -441,24 +480,31 @@ globalThis.cursorProbe = (() => {
         bubble.hidden = true;
         count("songs");
         save();
-        later(9000, ++songs % 2 ? wander : nap);
+        if (remarks === 4) nap();
+        else wander();
       });
+    }
+    function speak() {
+      trip.song = ++remarks%2 === 0;
+      if (trip.song) return sing();
+      say(quip());
+      later(3100, wander);
     }
     function rest() {
       if (timer || arrowsOnly || !explore || document.hidden || petAt !== null) return;
-      if (!trip) later(10000, wander);
+      if (!trip) later(10000, patrol);
       else if (trip.nap) {
         sleeping = true;
         ship.classList.add("asleep");
         bubble.dataset.mood = "sleepy";
         say("Zzz…");
         count("naps");
-        later(35000, () => { lightUp(); wander(); });
+        later(35000, () => { lightUp(); patrol(); });
       }
-      else if (trip.song) sing();
       else {
-        say(quip());
-        later(3100, () => wander(true));
+        const remaining = nextRemark()-performance.now();
+        if (remaining > 1800) later(550, wander);
+        else later(Math.max(0,remaining), speak);
       }
     }
     function manual() {
@@ -472,7 +518,6 @@ globalThis.cursorProbe = (() => {
       }
       if (!trip) return;
       trip = null;
-      songs = 0;
       lightUp();
       scanned = false;
       wake();
@@ -493,7 +538,11 @@ globalThis.cursorProbe = (() => {
       }
       if (typeof prefs.wingmen === "boolean" && prefs.wingmen !== wingmen) {
         wingmen = prefs.wingmen;
-        for (const wing of wings) wing.node.hidden = true;
+        for (const wing of wings) {
+          wing.node.hidden = true;
+          wing.trail?.remove();
+          wing.trail = wing.showTrail = null;
+        }
         wingPose = null;
         wake();
       }
@@ -690,7 +739,15 @@ globalThis.cursorProbe = (() => {
       const dx = bearing !== null ? Math.cos(bearing) : tx-sx;
       const dy = bearing !== null ? Math.sin(bearing) : ty-sy;
       const distance = Math.hypot(dx, dy);
-      const step = velocity*dt;
+      let step = velocity*dt, glide = 0;
+      if (trip && trip.ramp > 0) {
+        const t = trip.progress = Math.min(trip.duration, trip.progress+step);
+        const tail = trip.duration-t;
+        glide = Math.min(1,t/trip.ramp,tail/trip.ramp);
+        const remaining = tail < trip.ramp ? tail*tail/(2*trip.ramp) :
+          t < trip.ramp ? trip.duration-trip.ramp-t*t/(2*trip.ramp) : tail-trip.ramp/2;
+        step = Math.max(0,distance-remaining);
+      }
       const flying = arrowsOnly ? steering : distance > step;
       const fromX = sx, fromY = sy;
       if (flying && !arrowsOnly) {
@@ -715,14 +772,14 @@ globalThis.cursorProbe = (() => {
       }
 
       // Turn into the flight path and level out before touching down.
-      const cruise = arrowsOnly ? Number(steering) : clamp((distance-step)/54, 0, 1);
+      const cruise = trip ? glide : arrowsOnly ? Number(steering) : clamp((distance-step)/54, 0, 1);
       const heading = distance ? dx/distance : 0;
       const turn = cruise*Math.asin(.92*heading) + (1-cruise)*restYaw;
       const pitch = cruise*Math.atan2(.92*dy, .392*distance) + (1-cruise)*restTilt;
       // Roll the upper hull toward the viewer in both directions of drift.
       // Keep pitch independent so climbs and dives retain their depth.
       const lean = clamp((turn-yaw)*.37+(isProbe ? .35 : .57)*heading, -.82, .82);
-      const response = arrowsOnly ? (steering ? 23 : 18) : 16/Math.max(.01, cruise);
+      const response = trip ? 16 : arrowsOnly ? (steering ? 23 : 18) : 16/Math.max(.01, cruise);
       const ease = 1-Math.exp(-dt*response);
       yaw += (turn-yaw)*ease;
       tilt += (pitch-tilt)*ease;
@@ -755,8 +812,8 @@ globalThis.cursorProbe = (() => {
       const trailing = showTrail(now, sx, sy, boosting, sx-fromX, sy-fromY);
       movePulses(now);
       if (!flying && locked) rest();
-      formation(sx-fromX, sy-fromY, dt, boosting);
-      const busy = flying || settling || (!locked && !grab?.moving) || trailing || pulses.size || roll < 1;
+      const wingTrails = formation(now, sx-fromX, sy-fromY, dt, boosting);
+      const busy = flying || settling || (!locked && !grab?.moving) || trailing || wingTrails || pulses.size || roll < 1;
       if (!busy || now-lastSave >= 4000) save();
       if (busy) raf = requestAnimationFrame(tick);
     }

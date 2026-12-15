@@ -606,16 +606,30 @@ test("idle flight chats, moves again, sings and yields to input", async t => {
   const pos = () => page.locator(".ship").evaluate(c => new DOMMatrix(c.style.transform).e);
   await page.clock.runFor(10800);
   assert.equal(await pos(),575);
-  await page.clock.runFor(1600);
+  await page.clock.runFor(600);
+  const easingIn = await pos()-575;
+  assert(easingIn > 0 && easingIn < 4);
+  await page.clock.runFor(1000);
   assert((await pos()) > 625);
   assert.equal(await page.locator(".aim").isVisible(),false);
   assert.equal(await trailColor(page.locator(".boost")), "blue");
-  await page.clock.runFor(2300);
-  const first = await pos();
+  const cruising = await pos();
+  await page.clock.runFor(150);
+  assert(await pos()-cruising > 8);
+  await page.clock.runFor(1700);
+  const braking = await pos();
+  await page.clock.runFor(200);
+  const easingOut = await pos()-braking;
+  assert(easingOut > 0 && easingOut < 5);
+  assert.equal(await page.locator(".bubble").isVisible(),false);
+  await page.clock.runFor(12500);
   assert(await page.locator(".bubble").isVisible());
   assert.doesNotMatch(await page.locator(".bubble").textContent(), /doo/);
-  await page.clock.runFor(6650);
-  assert(Math.abs(await pos()-first) > 100);
+  const first = await pos();
+  await page.clock.runFor(5500);
+  assert(Math.abs(await pos()-first) > 60);
+  assert.equal(await page.locator(".bubble").isVisible(),false);
+  await page.clock.runFor(10200);
   assert.match(await page.locator(".bubble").textContent(), /doo doo doo/);
   await page.screenshot({ path:path.join(results,"song.png") });
   await page.mouse.move(680,300);
@@ -650,8 +664,21 @@ test("formation, pet reactions, naps and manual override", async t => {
     await document.querySelector("#launch").onclick();
   });
   const escorts = page.locator(".wing:visible");
+  const wakes = page.locator(".wing-trail:visible");
+  const checkWakes = async color => {
+    assert.equal(await wakes.count(),2);
+    for (let i=0; i<2; i++) {
+      const wake = wakes.nth(i);
+      assert.equal(await trailColor(wake),color);
+      const w = await wake.boundingBox(), ship = await escorts.nth(i).boundingBox();
+      assert(w.width < (await page.locator(".boost").boundingBox()).width*.6);
+      assert(Math.abs(w.x+w.width/2-ship.x-ship.width/2) < 1);
+      assert(Math.abs(w.y+w.height/2-ship.y-ship.height/2) < 1);
+    }
+  };
   await page.clock.runFor(2000);
   assert.equal(await escorts.count(),2);
+  assert.equal(await wakes.count(),0);
   await page.mouse.click(575,325);
   await page.clock.runFor(200);
   assert.equal(await page.evaluate(() => clicks),1);
@@ -662,28 +689,40 @@ test("formation, pet reactions, naps and manual override", async t => {
   await page.clock.runFor(1400);
   const [a,b] = await Promise.all([escorts.first().boundingBox(),escorts.last().boundingBox()]);
   assert(a.x < 825 && b.x < 825 && Math.abs(a.y-b.y) > 65);
+  await checkWakes("blue");
   await page.screenshot({path:path.join(results,"formation.png")});
   await page.mouse.move(1148,648);
-  await page.clock.runFor(3000);
+  await page.clock.runFor(700);
+  await checkWakes("blue");
+  await page.clock.runFor(2300);
+  assert.equal(await wakes.count(),0);
   for (const wing of await escorts.all()) {
     const rect = await wing.boundingBox();
     assert(rect.x >= 0 && rect.x+rect.width <= 1150 && rect.y >= 0 && rect.y+rect.height <= 650);
   }
   await page.evaluate(() => cursorProbe.configure({speed:3}));
   await page.clock.runFor(52500);
+  assert.equal(await page.locator(".ship.asleep").count(),0);
+  await page.clock.runFor(30000);
   assert.equal(await page.locator(".ship.asleep").count(),1);
   assert.match(await page.locator(".bubble").textContent(),/Zzz/);
   assert.equal(await page.evaluate(() => flightBook.totals.songs),2);
   assert.equal(await page.evaluate(() => flightBook.totals.naps),1);
   await page.screenshot({path:path.join(results,"nap.png")});
   await page.keyboard.down("ArrowLeft");
+  await page.keyboard.down("ShiftLeft");
   await page.clock.runFor(200);
+  await checkWakes("gold");
+  await page.screenshot({path:path.join(results,"wing-boost.png")});
+  await page.evaluate(() => cursorProbe.configure({wingmen:false}));
+  assert.equal(await page.locator(".wing-trail").count(),0);
+  await page.keyboard.up("ShiftLeft");
   await page.keyboard.up("ArrowLeft");
   assert.equal(await page.locator(".asleep").count(),0);
   assert.equal(await page.locator(".bubble").isVisible(),false);
   assert.equal(await page.locator(".aim").isVisible(),true);
   await page.keyboard.press("Escape");
-  assert.equal(await page.locator(".wing,.medal,.ship").count(),0);
+  assert.equal(await page.locator(".wing,.wing-trail,.medal,.ship").count(),0);
 });
 
 test("the sight replaces the pointer and yields to hands and I-beams in both modes", async t => {

@@ -14,8 +14,8 @@ Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both
 ### Flying with a companion
 
 - **Pet Probe** by clicking him in the hangar. He’ll roll over and say hello. You can also click him when he’s parked on an empty part of a page. Page clicks still pass through. The roll respects reduced motion.
-- **Wander when idle** gives Probe ten seconds to settle before he wanders. He might inspect a button, joke about a pixel, sing a silent “♪ doo doo doo ♫” or dim his lights for a nap after two songs. Move the mouse or steer to take over. Explore pauses wandering and restores your preference when you return to Mouse + arrows. Wandering starts disabled if the system requests reduced motion.
-- **Wingmen** adds two miniature copies of your current ship. They turn with you, tuck in at the screen edges and glow gold on boost. This starts off and works with every ship.
+- **Wander when idle** gives Probe ten seconds to settle. He then glides around for about a minute, easing into each flight and slowing down to land. Every 15 seconds he pauses for a quip or a silent “♪ doo doo doo ♫” before eventually finding a place to nap. Move the mouse or steer to take over. Explore pauses wandering and restores your preference when you return to Mouse + arrows. Wandering starts disabled if the system requests reduced motion.
+- **Wingmen** adds two miniature copies of your current ship. Each leaves a short blue trail that follows its own path through turns and doubles in length and turns gold on boost. Both tuck in at screen edges. This starts off and works with every ship.
 - **Flight log** shows distance, flight time, pulses and eight achievements. Try petting Probe, boosting for five seconds or flying 2,000 pixels in formation. Accumulated progress stays in this Chrome profile. The standalone preview keeps it only until reload.
 
 ![Probe and two wingmen flying in formation](formation.png)
