@@ -51,10 +51,18 @@ section button:hover { border-color:#ee75b5; background:#432039 }
 #next { right:14px }
 .meter { color:#c3b1f9; font:11px/18px Consolas,monospace; letter-spacing:.18em }
 h1 { margin:0; font-size:20px; line-height:26px; letter-spacing:-.02em }
-.controls { padding:11px 18px 9px }
+.controls { padding:8px 18px 7px }
 .settings { display:grid; grid-template-columns:auto 1fr 42px; align-items:center; gap:6px 12px;
   padding:2px 18px 10px; font-size:13px; color:#ded8ef }
 .settings input { margin:0; accent-color:#ff70b7; cursor:pointer }
+.steering { grid-column:1/-1; display:grid; grid-template-columns:1fr 1.22fr; gap:2px;
+  padding:3px; border-radius:8px; background:#080812; border:1px solid #37304c }
+.steering button { font-weight:600; font-size:12px; padding:4px 0; border-radius:5px;
+  color:#c0b6d8; background:transparent }
+.steering button:hover { background:#262039 }
+.steering button[aria-pressed=true] { background:#433363; color:#fff }
+.modes label:has(input:disabled) { color:#928ba5; cursor:default }
+.modes input:disabled { cursor:default }
 output { text-align:right; color:#8be4ff; font:600 13px Consolas,monospace }
 .modes { grid-column:1/-1; display:flex; justify-content:space-between }
 .modes label { display:flex; align-items:center; gap:7px; cursor:pointer }
@@ -105,7 +113,7 @@ p span { float:right; color:#c1b8d5; font-size:11px }
 .fire-key { color:#ff86c2 }
 kbd { display:inline-block; text-align:center; border-radius:4px; border:1px solid #49435e; background:#211e32; color:#f8f5ff; min-width:23px; padding:0 5px; font:12px/19px Consolas,monospace }
 #notice { color:#ff96c4; line-height:18px }
-footer:not([hidden]) { display:flex; align-items:center; justify-content:space-between; color:#ada4c0; border-top:1px solid #302b42; padding-top:9px; margin-top:12px }
+footer:not([hidden]) { display:flex; align-items:center; justify-content:space-between; color:#ada4c0; border-top:1px solid #302b42; padding-top:6px; margin-top:8px }
 #reload { font-size:12px; color:#d1c2ff; background:none; padding:3px 0 }
 #reload:hover { text-decoration:underline }
 @media(max-width:370px) { body.preview { padding:0 } }

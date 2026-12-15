@@ -7,7 +7,7 @@ const get = selector => document.querySelector(selector);
 const ships = Object.keys(fleet);
 const launch = get("#launch");
 let selected, active, tabId, revision = 0, previewOnly = false, model, christmas;
-const settings = { speed:1, explore:!matchMedia("(prefers-reduced-motion: reduce)").matches, wingmen:false };
+const settings = { speed:1, explore:!matchMedia("(prefers-reduced-motion: reduce)").matches, wingmen:false, arrowsOnly:false };
 const request = command => chrome.runtime.sendMessage({ command, tabId, ship: selected });
 
 function update() {
@@ -22,7 +22,7 @@ function update() {
 function offerPreview() {
   previewOnly = true;
   get("#toggle").hidden = true;
-  notice("Chrome blocks flight here. Try your ship in a separate tab, or launch it on a website.");
+  notice("Chrome blocks flight here. Try a separate tab.");
   update();
 }
 
@@ -192,18 +192,35 @@ function setupControls() {
     get("#local").textContent = "Preview totals reset when you reload.";
   }
   const speed = get("#speed"), explore = get("#explore");
-  speed.value = settings.speed;
-  explore.checked = settings.explore;
-  get("#wingmen").checked = settings.wingmen;
-  const showSpeed = () => get("output").value = speed.value+"×";
-  showSpeed();
-  speed.oninput = explore.onchange = get("#wingmen").onchange = async event => {
-    showSpeed();
-    const key = event.target.id;
-    settings[key] = key === "speed" ? speed.valueAsNumber : event.target.checked;
-    if (preview) cursorProbe.configure(settings);
-    if (installed) await chrome.storage.local.set({ [key]:settings[key] });
+  function displaySettings() {
+    speed.value = settings.speed;
+    get("output").value = speed.value+"×";
+    get("#follow").setAttribute("aria-pressed", String(!settings.arrowsOnly));
+    get("#arrowsOnly").setAttribute("aria-pressed", String(settings.arrowsOnly));
+    explore.disabled = settings.arrowsOnly;
+    explore.checked = settings.explore && !settings.arrowsOnly;
+    get("#wingmen").checked = settings.wingmen;
+  }
+  function changeSetting(key, value) {
+    settings[key] = value;
+    displaySettings();
+    if (preview) cursorProbe.configure({[key]:value});
+    if (installed) return chrome.storage.local.set({[key]:value});
+  }
+  displaySettings();
+  get("#follow").onclick = () => changeSetting("arrowsOnly", false);
+  get("#arrowsOnly").onclick = () => changeSetting("arrowsOnly", true);
+  speed.oninput = () => changeSetting("speed", speed.valueAsNumber);
+  explore.onchange = get("#wingmen").onchange = event => {
+    changeSetting(event.target.id, event.target.checked);
   };
+  if (installed && preview) chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    for (const key of Object.keys(settings)) {
+      if (changes[key]) settings[key] = changes[key].newValue;
+    }
+    displaySettings();
+  });
   get(".packs").hidden = params.has("skins");
   get("#import").hidden = !params.has("skins");
   get("#skins").onclick = () => showGallery(true);
@@ -254,6 +271,7 @@ async function init() {
     settings.speed = prefs.speed;
     settings.explore = prefs.explore;
     settings.wingmen = prefs.wingmen;
+    settings.arrowsOnly = prefs.arrowsOnly;
     flightBook.totals = prefs.totals;
   }
   setupControls();

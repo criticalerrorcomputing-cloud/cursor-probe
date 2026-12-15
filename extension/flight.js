@@ -178,7 +178,7 @@ globalThis.cursorProbe = (() => {
     let draw;
     try {
       draw = await createShip(ship, asset);
-      if (storage) options = await storage.local.get({ speed, explore, wingmen });
+      if (storage) options = await storage.local.get({ speed, explore, wingmen, arrowsOnly:false });
     } catch (error) {
       if (!signal.aborted) stop();
       throw error;
@@ -186,10 +186,12 @@ globalThis.cursorProbe = (() => {
     if (signal.aborted) return null;
     document.documentElement.append(host);
     const keys = new Set();
+    let arrowsOnly = options.arrowsOnly === true;
     let leftShift = false, spaceCaptured = false, firing = false, nextShot = 0;
     let x = innerWidth/2, y = innerHeight/2, mouseUntil = 0;
     let scrollRemainderX = 0, scrollRemainderY = 0;
-    let sx = Math.max(40, x-235), sy = Math.min(innerHeight-40, y+115);
+    let sx = arrowsOnly ? x : Math.max(40, x-235);
+    let sy = arrowsOnly ? y : Math.min(innerHeight-40, y+115);
     let yaw = .6, tilt = -.2, bank = 0;
     let last = performance.now(), heldSince = last, raf = 0;
     let painted = null, nextPaint = 0, cost = 0, rate = 60, scanned = false;
@@ -303,7 +305,7 @@ globalThis.cursorProbe = (() => {
       timer = setTimeout(() => {
         timer = 0;
         if (signal.aborted || !host.isConnected) return stop();
-        if (!document.hidden && explore) action();
+        if (!document.hidden && explore && !arrowsOnly) action();
       }, delay);
     }
     function wander(song = false) {
@@ -357,7 +359,7 @@ globalThis.cursorProbe = (() => {
       });
     }
     function rest() {
-      if (timer || !explore || document.hidden || petAt !== null) return;
+      if (timer || arrowsOnly || !explore || document.hidden || petAt !== null) return;
       if (!trip) later(10000, wander);
       else if (trip.nap) {
         sleeping = true;
@@ -391,6 +393,16 @@ globalThis.cursorProbe = (() => {
     }
     controller.configure = prefs => {
       if (Number.isFinite(prefs.speed)) speed = clamp(prefs.speed, .5, 3);
+      if (typeof prefs.arrowsOnly === "boolean" && prefs.arrowsOnly !== arrowsOnly) {
+        arrowsOnly = prefs.arrowsOnly;
+        // Cancel an idle excursion or pointer chase right where the ship is.
+        manual();
+        x = sx;
+        y = sy;
+        mouseUntil = 0;
+        scanned = false;
+        wake();
+      }
       if (typeof prefs.wingmen === "boolean" && prefs.wingmen !== wingmen) {
         wingmen = prefs.wingmen;
         for (const wing of wings) wing.node.hidden = true;
@@ -409,7 +421,8 @@ globalThis.cursorProbe = (() => {
     if (storage) {
       const changed = (updates, area) => {
         if (area === "local") controller.configure({
-          speed:updates.speed?.newValue, explore:updates.explore?.newValue, wingmen:updates.wingmen?.newValue
+          speed:updates.speed?.newValue, explore:updates.explore?.newValue,
+          wingmen:updates.wingmen?.newValue, arrowsOnly:updates.arrowsOnly?.newValue
         });
       };
       storage.onChanged.addListener(changed);
@@ -527,10 +540,15 @@ globalThis.cursorProbe = (() => {
       if (!host.isConnected) return stop();
       const now = performance.now();
       const dt = (now-last)/1000;
+      const [vx, vy] = direction();
+      const steering = vx !== 0 || vy !== 0;
+      const boosting = leftShift && steering;
+      const velocity = SHIP_SPEED*speed*(trip ? .36 : boosting ? BOOST : 1);
       // A tap is a fine nudge. Holding a direction uses elapsed time, never OS repeat.
       if (keys.size) {
-        const held = Math.max(0, now-Math.max(last, heldSince+85))/1000;
-        steer(AIM_SPEED*speed*held, held);
+        const delay = arrowsOnly ? 4000/velocity : 85;
+        const held = Math.max(0, now-Math.max(last, heldSince+delay))/1000;
+        steer((arrowsOnly ? velocity : AIM_SPEED*speed)*held, held);
       }
       last = now;
       const locked = keys.size === 0 && now >= mouseUntil;
@@ -547,14 +565,15 @@ globalThis.cursorProbe = (() => {
         scanned = true;
       }
 
-      // The canvas and reticle share one center, even at a viewport edge.
+      // Explore moves the ship and reticle together. Use the arrow vector for
+      // the pose even at an edge, where the ship is steering but scrolling.
       const tx = trip?.x ?? x, ty = trip?.y ?? y;
-      const dx = tx-sx, dy = ty-sy, distance = Math.hypot(dx, dy);
-      const boosting = leftShift && keys.size > 0 && direction().some(Boolean);
-      const step = SHIP_SPEED*speed*dt*(trip ? .36 : boosting ? BOOST : 1);
-      const flying = distance > step;
+      const dx = arrowsOnly ? vx : tx-sx, dy = arrowsOnly ? vy : ty-sy;
+      const distance = Math.hypot(dx, dy);
+      const step = velocity*dt;
+      const flying = arrowsOnly ? steering : distance > step;
       const fromX = sx, fromY = sy;
-      if (flying) {
+      if (flying && !arrowsOnly) {
         sx += dx*step/distance;
         sy += dy*step/distance;
       } else {
@@ -566,8 +585,8 @@ globalThis.cursorProbe = (() => {
       if (moved) {
         inFlight = true;
         count("distance", moved);
-        count("seconds", dt*moved/step);
-        if (boosting) count("boost", dt*moved/step);
+        count("seconds", moved/velocity);
+        if (boosting) count("boost", moved/velocity);
         if (wingmen) count("formation", moved);
       }
       if (!flying && locked && inFlight) {
@@ -577,7 +596,7 @@ globalThis.cursorProbe = (() => {
       const trailing = showTrail(now, sx, sy, boosting, sx-fromX, sy-fromY);
 
       // Turn into the flight path and level out before touching down.
-      const cruise = clamp((distance-step)/54, 0, 1);
+      const cruise = arrowsOnly ? Number(steering) : clamp((distance-step)/54, 0, 1);
       const heading = distance ? dx/distance : 0;
       const restYaw = asset.id === "probe" ? 0 : 1.06;
       const restTilt = asset.id === "probe" ? 0 : .32;
@@ -636,7 +655,7 @@ globalThis.cursorProbe = (() => {
     // Only the latest pointer position matters. Arrow steering takes priority
     // while held. Leave the system pointer and all native mouse actions alone.
     listen("pointermove", e => {
-      if (e.pointerType !== "mouse" || keys.size || document.pointerLockElement) return;
+      if (arrowsOnly || e.pointerType !== "mouse" || keys.size || document.pointerLockElement) return;
       if (!trip && e.clientX === x && e.clientY === y) return;
       manual();
       x = clamp(e.clientX, 0, innerWidth-1);
@@ -682,7 +701,7 @@ globalThis.cursorProbe = (() => {
       mouseUntil = 0;
       if (!keys.size) heldSince = performance.now();
       keys.add(e.key);
-      steer(4);
+      if (!arrowsOnly || keys.size === 1) steer(4);
       scanned = false;
       wake();
     });
@@ -705,12 +724,12 @@ globalThis.cursorProbe = (() => {
     });
     listen("blur", e => { if (e.target === window) release(); });
     listen("focusin", e => { if (editing(e)) release(); });
-    listen("pointerdown", () => { manual(); wake(); });
-    listen("pointerup", wake);
+    listen("pointerdown", () => { if (!arrowsOnly) { manual(); wake(); } });
+    listen("pointerup", () => { if (!arrowsOnly) wake(); });
     listen("click", e => {
       // Keep the original page click intact. Only respond on empty ground
       // when Probe is already parked, never while tracking or on controls.
-      if (asset.id !== "probe" || trip || keys.size || e.button || !e.detail ||
+      if (arrowsOnly || asset.id !== "probe" || trip || keys.size || e.button || !e.detail ||
           e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || editing(e) ||
           !e.target.matches?.("body,html,main,section,article,div") ||
           e.target.closest("a,button,label,summary,[role],[tabindex],[onclick]") ||

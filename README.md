@@ -1,6 +1,9 @@
 # Cursor Probe
 
-Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Move the mouse or steer the reticle with the arrow keys. When you stop, **Target Locked** appears. Probe keeps flying until he lands directly on the hotspot, facing forward.
+Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Choose a flight mode below the speed slider. Chrome remembers your selection and applies it to flights already in progress.
+
+- **Explore · arrows only** starts Probe parked in the center. Steer with the arrows and release to stop immediately. The reticle moves with the ship. Moving or clicking your mouse leaves Probe alone. Switching into Explore during flight parks him right where he is.
+- **Mouse + arrows** is the default. Move the mouse or steer the reticle with the arrow keys. When you stop, **Target Locked** appears. Probe keeps flying until he lands directly on the hotspot, facing forward.
 
 ![Probe boosting with gold streaks and firing pink pulses in the hangar preview](preview.png)
 
@@ -9,7 +12,7 @@ Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both
 ### Flying with a companion
 
 - **Pet Probe** by clicking him in the hangar. He’ll roll over and say hello. You can also click him when he’s parked on an empty part of a page. Page clicks still pass through. The roll respects reduced motion.
-- **Explore when idle** gives Probe ten seconds to settle before he wanders. He might inspect a button, joke about a pixel, sing a silent “♪ doo doo doo ♫” or dim his lights for a nap after two songs. Move the mouse or steer to take over. Exploration never clicks, fires or scrolls. It starts disabled if the system requests reduced motion.
+- **Wander when idle** gives Probe ten seconds to settle before he wanders. He might inspect a button, joke about a pixel, sing a silent “♪ doo doo doo ♫” or dim his lights for a nap after two songs. Move the mouse or steer to take over. Explore pauses wandering and restores your preference when you return to Mouse + arrows. Wandering starts disabled if the system requests reduced motion.
 - **Wingmen** adds two miniature copies of your current ship. They turn with you, tuck in at the screen edges and glow gold on boost. This starts off and works with every ship.
 - **Flight log** shows distance, flight time, pulses and eight achievements. Try petting Probe, boosting for five seconds or flying 2,000 pixels in formation. Accumulated progress stays in this Chrome profile. The standalone preview keeps it only until reload.
 
@@ -17,7 +20,7 @@ Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both
 
 ### While steering with the arrows
 
-- Hold **Left Shift** to double the selected ship speed. The blue streaks turn gold and stretch to twice their length. The reticle keeps its selected speed.
+- Hold **Left Shift** to double the selected ship speed. The blue streaks turn gold and stretch to twice their length. In Explore the reticle boosts with your ship.
 - Tap **Space** to fire along the ship’s visible heading. Hold it for continuous fire. During a turn, each pulse follows the nose at the moment it leaves the ship. If Probe faces straight out of the screen, the first pulse follows the steering direction.
 - Hold an arrow against the edge of the window to scroll. Two arrows scroll diagonally at a corner. A scrollable panel under the reticle moves first, then the page. Release the arrows to stop scrolling.
 
@@ -30,7 +33,7 @@ Release the arrows to end these actions. Parking the mouse near an edge never st
 3. To fly on websites, go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the extracted `extension` folder containing `manifest.json`.
 4. On a regular website, open **Cursor Probe** from the Extensions menu and click **Launch Probe**. **Alt + P** also launches or docks your last selection. If the shortcut is taken, assign one at `chrome://extensions/shortcuts`.
 
-Tap an arrow for a four-pixel nudge or hold two to steer diagonally. Release to lock. Move the mouse to take over again. **Esc** docks the ship and gives the arrows back to the page. Text fields keep their normal editing keys. Your mouse clicks pass through the ship to the website.
+Tap an arrow for a four-pixel nudge or hold two to steer diagonally. Release to lock. **Esc** docks the ship and gives the arrows back to the page. Text fields keep their normal editing keys. Your mouse clicks pass through the ship to the website.
 
 On Chrome's built-in New Tab page and other protected pages, choose **Open flight preview**. Your selected ship launches in a separate tab. Your normal New Tab page stays in place.
 

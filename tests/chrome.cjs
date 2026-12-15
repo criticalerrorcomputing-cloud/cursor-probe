@@ -77,6 +77,18 @@ test("unpacked extension on a local page", async t => {
   assert.equal(await page.locator(".wing:visible").count(), 2);
   await worker.evaluate(() => chrome.storage.local.set({wingmen:false}));
   await page.locator(".wing").first().waitFor({state:"hidden"});
+  // Apply Explore to an already-running content script. The mouse remains
+  // usable for the website, including clicks directly underneath the ship.
+  await worker.evaluate(() => chrome.storage.local.set({arrowsOnly:true}));
+  await page.waitForTimeout(80);
+  await page.mouse.move(950,500);
+  await page.waitForTimeout(150);
+  assert.deepEqual(await center(aim), [550,350]);
+  assert.deepEqual(await center(ship), [550,350]);
+  await page.mouse.click(550,350);
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "BUTTON");
+  await worker.evaluate(() => chrome.storage.local.set({arrowsOnly:false}));
+  await page.waitForTimeout(80);
   await page.keyboard.down("ArrowRight");
   await label.waitFor({ state: "hidden" });
   await page.waitForTimeout(710);
@@ -188,8 +200,13 @@ test("unpacked extension on a local page", async t => {
   await settings.waitForSelector("#launch:enabled");
   await settings.locator("#speed").fill("1.75");
   await settings.uncheck("#explore");
+  await settings.click("#arrowsOnly");
   await settings.reload();
   await settings.waitForSelector("#launch:enabled");
+  assert.equal(await settings.getAttribute("#arrowsOnly","aria-pressed"), "true");
+  assert(await settings.isDisabled("#explore"));
+  await settings.click("#follow");
+  assert(await settings.isEnabled("#explore"));
   assert.equal(await settings.inputValue("#speed"), "1.75");
   assert.equal(await settings.isChecked("#explore"), false);
   await settings.check("#wingmen");
@@ -420,6 +437,74 @@ test("Chrome New Tab offers a separate flight with the unmodified extension", as
   assert.notEqual(page, preview);
   assert.equal(page.url(), newTabUrl);
   assert.equal(page.isClosed(), false);
+});
+
+test("Explore stays parked until arrow input and stops on release", async t => {
+  const browser = await chromium.launch({ ...browserOptions, headless:true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1200,height:700}});
+  page.setDefaultTimeout(5000);
+  await page.clock.install({time:new Date("2026-01-01T00:00:00Z")});
+  await page.goto(pathToFileURL(path.join(source,"hangar.html")).href);
+  await page.waitForSelector("#launch:enabled");
+  await page.check("#explore");
+  await page.click("#arrowsOnly");
+  assert(await page.isDisabled("#explore"));
+  assert.equal(await page.isChecked("#explore"),false);
+  await page.clock.pauseAt(new Date("2026-01-01T00:00:05Z"));
+  await page.evaluate(() => document.querySelector("#launch").onclick());
+  const center = async (selector=".ship") => {
+    const box = await page.locator(selector).boundingBox();
+    return [box.x+box.width/2,box.y+box.height/2];
+  };
+  assert.deepEqual(await center(),[600,350]);
+  await page.mouse.move(1195,690);
+  await page.mouse.click(600,350);
+  await page.clock.runFor(180);
+  assert.equal(await page.locator(".bubble").isVisible(),false);
+  await page.clock.fastForward(30000);
+  await page.clock.runFor(400);
+  assert.deepEqual(await center(),[600,350]);
+  assert.deepEqual(await center(".aim"),[600,350]);
+  await page.keyboard.press("ArrowUp");
+  await page.clock.runFor(50);
+  assert.deepEqual(await center(),[600,346]);
+  await page.keyboard.down("ArrowRight");
+  await page.clock.runFor(500);
+  const normal = await center();
+  assert(Math.abs(normal[0]-705) < 5);
+  await page.keyboard.down("ShiftLeft");
+  await page.keyboard.down("Space");
+  await page.mouse.move(380,90);
+  await page.clock.runFor(500);
+  assert.equal(await trailColor(page.locator(".boost")), "gold");
+  assert(await page.locator(".pulse").count() > 0);
+  const end = await center();
+  assert(Math.abs(end[0]-normal[0]-210)<8 && end[1] === 346);
+  assert.deepEqual(await center(".aim"),end);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.up("Space");
+  await page.keyboard.up("ShiftLeft");
+  await page.mouse.move(15,680);
+  await page.clock.runFor(1500);
+  assert.deepEqual(await center(),end);
+  assert(await page.locator(".label").isVisible());
+  await page.clock.fastForward(20000);
+  await page.clock.runFor(500);
+  assert.deepEqual(await center(),end);
+  await page.evaluate(() => document.querySelector("#follow").click());
+  assert(await page.isChecked("#explore"));
+  await page.mouse.move(640,260);
+  await page.clock.runFor(1700);
+  assert.deepEqual(await center(),[640,260]);
+  await page.clock.runFor(10700);
+  assert.equal(await page.locator(".aim").isVisible(),false);
+  const midTrip = await center();
+  await page.evaluate(() => document.querySelector("#arrowsOnly").click());
+  await page.clock.runFor(1500);
+  assert.deepEqual(await center(),midTrip);
+  assert.deepEqual(await center(".aim"),midTrip);
+  assert(await page.locator(".label").isVisible());
 });
 
 test("idle flight chats, moves again, sings and yields to input", async t => {

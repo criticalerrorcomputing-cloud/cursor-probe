@@ -21,9 +21,13 @@
       <label for="speed">Speed</label>
       <input type="range" min="0.5" max="3" step="0.25" value="1" id="speed">
       <output for="speed">1×</output>
+      <div class="steering" role="group" aria-label="Flight mode">
+        <button id="follow" aria-pressed="true">Mouse + arrows</button>
+        <button id="arrowsOnly" aria-pressed="false" title="Stay parked until you steer with the arrow keys">Explore · arrows only</button>
+      </div>
       <div class="modes">
         <label title="Wander, chat, sing and nap after you stop moving.">
-          <input type="checkbox" id="explore"> Explore when idle
+          <input type="checkbox" id="explore"> Wander when idle
         </label>
         <label title="Fly with two miniature copies of your ship">
           <input type="checkbox" id="wingmen"> Wingmen
@@ -54,7 +58,6 @@
         <button id="choose">Import skin</button>
         <p id="feedback" role="status">Choose the .cecskin.json file from your order.</p>
       </div>
-      <p>Steer <span>Mouse or <kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd></span></p>
       <p class="boost-key">Boost 2× <span>Arrow + <kbd>Left Shift</kbd></span></p>
       <p class="fire-key">Fire <span>Arrow + <kbd>Space</kbd></span></p>
       <p>Dock <span><kbd>Esc</kbd></span></p>
