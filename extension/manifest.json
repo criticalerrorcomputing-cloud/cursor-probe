@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Cursor Probe",
-  "version": "0.2.0",
-  "description": "Steer a reticle with the arrow keys. Watch your 3D CEC ship turn, follow and settle beside the lock.",
+  "version": "0.3.0",
+  "description": "Steer with the mouse or arrow keys. Your 3D CEC ship follows at a steady speed and lands right on the reticle.",
   "permissions": ["activeTab", "scripting", "storage"],
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": { "default_popup": "hangar.html", "default_title": "Cursor Probe" },

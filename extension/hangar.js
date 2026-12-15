@@ -1,13 +1,26 @@
-const preview = location.protocol !== "chrome-extension:";
+const flightId = new URLSearchParams(location.search).get("flight");
+const autoLaunch = Object.hasOwn(fleet, flightId);
+const preview = location.protocol !== "chrome-extension:" || autoLaunch;
 const get = selector => document.querySelector(selector);
 const ships = Object.keys(fleet);
 const launch = get("#launch");
-let selected, active, tabId, revision = 0;
+let selected, active, tabId, revision = 0, previewOnly = false;
 const request = command => chrome.runtime.sendMessage({ command, tabId, ship: selected });
 
 function update() {
+  if (previewOnly) {
+    launch.textContent = "Open flight preview";
+    return;
+  }
   launch.textContent = active === selected ? "Dock " + fleet[selected] :
     (active ? "Switch to " : "Launch ") + fleet[selected];
+}
+
+function offerPreview() {
+  previewOnly = true;
+  get("#toggle").hidden = true;
+  notice("Chrome blocks flight here. Try your ship in a separate tab, or launch it on a website.");
+  update();
 }
 
 function notice(message) {
@@ -41,7 +54,7 @@ async function select(id) {
 }
 
 async function init() {
-  let ship = "probe";
+  let ship = autoLaunch ? flightId : "probe";
   if (preview) {
     document.body.classList.add("preview");
     get("#toggle").hidden = true;
@@ -49,13 +62,16 @@ async function init() {
       if (e.key === "Escape") setTimeout(() => { active = cursorProbe.active(); update(); }, 0);
     }, true);
   } else {
+    get("footer").hidden = false;
+    get("footer small").textContent = "v" + chrome.runtime.getManifest().version;
+    get("#reload").onclick = () => chrome.runtime.reload();
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     tabId = tab.id;
     const prefs = await chrome.storage.local.get({ ship });
     if (Object.hasOwn(fleet, prefs.ship)) ship = prefs.ship;
     const result = await request("status");
     active = result.active;
-    if (result.unavailable) notice("Open a regular website to launch. Chrome protects this page.");
+    if (result.unavailable) offerPreview();
     if (!(await chrome.commands.getAll()).some(c => c.name === "toggle-flight" && c.shortcut === "Alt+P")) {
       get("#toggle").hidden = true;
     }
@@ -71,14 +87,20 @@ async function init() {
         cursorProbe.stop();
         active = active === selected ? null : await cursorProbe.start(cursorProbeAsset);
         update();
+      } else if (previewOnly) {
+        await chrome.tabs.create({ url: chrome.runtime.getURL("hangar.html?flight=" + selected) });
+        window.close();
       } else {
         const result = await request("launch");
-        if (result.unavailable) notice("Open a regular website to launch. Chrome protects this page.");
+        if (result.unavailable) offerPreview();
         else window.close();
       }
+    } catch {
+      notice("Launch failed. Reopen Cursor Probe and try again.");
     } finally {
       launch.disabled = false;
     }
   };
+  if (autoLaunch) await launch.onclick();
 }
 init().catch(() => notice("Unable to load the hangar. Reopen Cursor Probe to try again."));

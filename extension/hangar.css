@@ -40,4 +40,7 @@ p { line-height:22px; margin:8px 0 0; color:#cdc8dd; font-size:13px }
 p span { float:right; color:#9289a8; font-size:11px }
 kbd { display:inline-block; text-align:center; border-radius:4px; border:1px solid #49435e; background:#211e32; color:#f8f5ff; min-width:23px; padding:0 5px; font:12px/19px Consolas,monospace }
 #notice { color:#ff96c4; line-height:18px }
+footer:not([hidden]) { display:flex; align-items:center; justify-content:space-between; color:#ada4c0; border-top:1px solid #302b42; padding-top:9px; margin-top:12px }
+#reload { font-size:12px; color:#d1c2ff; background:none; padding:3px 0 }
+#reload:hover { text-decoration:underline }
 @media(max-width:370px) { body.preview { padding:0 } }

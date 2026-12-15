@@ -2,6 +2,7 @@
 globalThis.cursorProbe = (() => {
   const SHIP_SPEED = 210; // CSS pixels per second, including diagonals
   const AIM_SPEED = 480;
+  const MOUSE_REST_MS = 140;
   const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
   const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
   const inset = (v, size, pad) => size <= pad*2 ? size/2 : clamp(v, pad, size-pad);
@@ -64,7 +65,7 @@ globalThis.cursorProbe = (() => {
     if (signal.aborted) return null;
     document.documentElement.append(host);
     const keys = new Set();
-    let x = innerWidth/2, y = innerHeight/2, side = -1;
+    let x = innerWidth/2, y = innerHeight/2, mouseUntil = 0;
     let sx = Math.max(40, x-235), sy = Math.min(innerHeight-40, y+115);
     let yaw = .6, tilt = -.2, bank = 0;
     let last = performance.now(), heldSince = last, raf = 0;
@@ -104,11 +105,11 @@ globalThis.cursorProbe = (() => {
       // A tap is a fine nudge. Holding a direction uses elapsed time, never OS repeat.
       if (keys.size) steer(AIM_SPEED*Math.max(0, now-Math.max(last, heldSince+85))/1000);
       last = now;
-      const locked = keys.size === 0;
+      const locked = keys.size === 0 && now >= mouseUntil;
       aim.classList.toggle("locked", locked);
       label.hidden = !locked;
       place(aim, x, y);
-      place(label, inset(x, innerWidth, 65), y < 46 ? y+31 : y-31);
+      place(label, inset(x, innerWidth, 65), y < 68 ? y+52 : y-52);
       if (!locked) {
         bracket.hidden = true;
         scanned = false;
@@ -117,38 +118,40 @@ globalThis.cursorProbe = (() => {
         scanned = true;
       }
 
-      // Approach from the nearer side, leaving the exact target clear.
-      if (x < 103 || (x < sx-18 && x < innerWidth-103)) side = 1;
-      else if (x > innerWidth-103 || x > sx+18) side = -1;
-      const gx = inset(x+side*62, innerWidth, 40), gy = inset(y, innerHeight, 40);
-      const dx = gx-sx, dy = gy-sy, distance = Math.hypot(dx, dy);
+      // The canvas and reticle share one center, even at a viewport edge.
+      const dx = x-sx, dy = y-sy, distance = Math.hypot(dx, dy);
       const step = SHIP_SPEED*dt;
       const flying = distance > step;
       if (flying) {
         sx += dx*step/distance;
         sy += dy*step/distance;
       } else {
-        sx = gx;
-        sy = gy;
+        sx = x;
+        sy = y;
       }
       place(ship, sx, sy);
 
-      // Ease orientation only. The eye follows the heading, then faces the lock.
-      const cruise = Math.min(1, distance/46);
+      // Turn into the flight path and level out before touching down.
+      const cruise = clamp((distance-step)/54, 0, 1);
       const heading = distance ? dx/distance : 0;
-      const face = asset.id === "probe" ? .65 : 1.06;
-      const turn = cruise*Math.asin(.92*heading) - (1-cruise)*side*face;
-      const pitch = cruise*Math.atan2(.92*dy, .392*distance) + (1-cruise)*.24;
+      const restYaw = asset.id === "probe" ? 0 : 1.06;
+      const restTilt = asset.id === "probe" ? 0 : .32;
+      const turn = cruise*Math.asin(.92*heading) + (1-cruise)*restYaw;
+      const pitch = cruise*Math.atan2(.92*dy, .392*distance) + (1-cruise)*restTilt;
       const lean = clamp((turn-yaw)*.37+.17*heading*cruise, -.46, .46);
-      const ease = 1-Math.exp(-dt*16);
+      const ease = 1-Math.exp(-dt*16/Math.max(.01, cruise));
       yaw += (turn-yaw)*ease;
       tilt += (pitch-tilt)*ease;
-      bank += (lean-bank)*ease;
-      const settling = Math.max(Math.abs(turn-yaw), Math.abs(pitch-tilt), Math.abs(bank)) > .001;
+      bank += (lean*cruise-bank)*ease;
+      if (!flying) {
+        yaw = restYaw;
+        tilt = restTilt;
+        bank = 0;
+      }
       const changed = !painted || Math.max(Math.abs(yaw-painted[0]), Math.abs(tilt-painted[1]), Math.abs(bank-painted[2])) > .001;
       // Keep a deadline instead of rounding each interval to the nearest
       // display frame. Slow devices can skip poses without slowing the flight.
-      if (changed && (now+.7 >= nextPaint || (!settling && !flying && locked))) {
+      if (changed && (now+.7 >= nextPaint || !flying)) {
         const startPaint = performance.now();
         draw(yaw, tilt, bank);
         painted = [yaw, tilt, bank];
@@ -157,9 +160,9 @@ globalThis.cursorProbe = (() => {
         else if (cost < 4) rate = 60;
         else if ((rate === 60 && cost > 5) || (rate === 20 && cost < 8)) rate = 30;
         const interval = 1000/rate;
-        nextPaint = (now-nextPaint >= interval ? now : nextPaint) + interval;
+        nextPaint = (!flying || now-nextPaint >= interval ? now : nextPaint) + interval;
       }
-      if (flying || !locked || settling) raf = requestAnimationFrame(tick);
+      if (flying || !locked) raf = requestAnimationFrame(tick);
     }
 
     function wake() {
@@ -169,12 +172,24 @@ globalThis.cursorProbe = (() => {
     }
     function release() {
       keys.clear();
+      mouseUntil = 0;
       scanned = false;
       wake();
     }
     function listen(event, fn) {
       window.addEventListener(event, fn, { capture: true, signal });
     }
+    // Only the latest pointer position matters. Arrow steering takes priority
+    // while held. Leave the system pointer and all native mouse actions alone.
+    listen("pointermove", e => {
+      if (e.pointerType !== "mouse" || keys.size || document.pointerLockElement) return;
+      if (e.clientX === x && e.clientY === y) return;
+      x = clamp(e.clientX, 0, innerWidth-1);
+      y = clamp(e.clientY, 0, innerHeight-1);
+      mouseUntil = performance.now() + MOUSE_REST_MS;
+      scanned = false;
+      wake();
+    });
     listen("keydown", e => {
       if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
       if (e.key === "Escape") {
@@ -186,6 +201,7 @@ globalThis.cursorProbe = (() => {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.repeat || keys.has(e.key)) return;
+      mouseUntil = 0;
       if (!keys.size) heldSince = performance.now();
       keys.add(e.key);
       steer(4);

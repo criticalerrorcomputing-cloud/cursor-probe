@@ -1,8 +1,8 @@
 # Cursor Probe
 
-Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Steer the reticle, release the arrows and watch **Target Locked** appear. Probe turns and banks toward the new position at a constant 210 CSS pixels per second. He parks just beside the hotspot so you can still see it.
+Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Move the mouse or steer the reticle with the arrow keys. When you stop, **Target Locked** appears. Probe keeps flying at 210 CSS pixels per second until he lands directly on the hotspot, facing forward.
 
-![The Cursor Probe hangar and a 3D Probe parked beside the locked reticle](preview.png)
+![The Cursor Probe hangar and a 3D Probe centered on the locked reticle](preview.png)
 
 ## Try it
 
@@ -11,7 +11,15 @@ Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) litt
 3. To fly on websites, go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the extracted `extension` folder containing `manifest.json`.
 4. On a regular website, open **Cursor Probe** from the Extensions menu and click **Launch Probe**. **Alt + P** also launches or docks your last selection. If the shortcut is taken, assign one at `chrome://extensions/shortcuts`.
 
-Tap an arrow for a four-pixel nudge or hold two to steer diagonally. Release to lock. **Esc** docks the ship and gives the arrows back to the page. Text fields keep their normal editing keys. The reticle is visual and leaves your real mouse and clicks alone.
+Tap an arrow for a four-pixel nudge or hold two to steer diagonally. Release to lock. Move the mouse to take over again. **Esc** docks the ship and gives the arrows back to the page. Text fields keep their normal editing keys. Your mouse clicks pass through the ship to the website.
+
+On Chrome's built-in New Tab page and other protected pages, choose **Open flight preview**. Your selected ship launches in a separate tab. Your normal New Tab page stays in place.
+
+## Update an unpacked installation
+
+Extract the latest [Cursor-Probe.zip](https://github.com/criticalerrorcomputing-cloud/cursor-probe/releases/latest/download/Cursor-Probe.zip) over the existing extension folder. Click **Reload extension** in the popup, then refresh your website. If upgrading from 0.2.0, use the circular reload arrow on the Cursor Probe card at `chrome://extensions` the first time.
+
+Windows users can optionally put both files from [windows](windows/) beside the installed `manifest.json`. Double-click **Update Cursor Probe.cmd** to check the latest release, verify the ZIP against GitHub's SHA-256 digest and update the installed files. The helper runs only when you open it. If Windows blocks the script, use the ZIP instructions above.
 
 ## Pick a ship
 
@@ -39,7 +47,7 @@ node --test tests/chrome.cjs
 
 To use an existing Chrome for Testing installation, set `CHROME_PATH` to its executable. The tests launch a disposable headless profile. A test-only copy has permission to run on a simulated loopback page so the popup can launch without pressing a browser toolbar button. The distributed extension uses `activeTab`.
 
-The tests check ship switching, target acquisition, landing, keyboard focus, resizing and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check the same half-second travel distance and zero pending animation frames at rest.
+The tests check ship switching, mouse and arrow steering, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check the same half-second travel distance and zero pending animation frames at rest.
 
 ## Preparing models
 

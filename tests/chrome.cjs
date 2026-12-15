@@ -71,7 +71,7 @@ test("unpacked extension on a local page", async t => {
   assert.deepEqual(await center(aim), [550,350]);
   assert(await page.evaluate(() => document.elementFromPoint(550,350).tagName === "BUTTON"));
   await page.waitForTimeout(1400);
-  assert.deepEqual(await center(ship), [488,350]);
+  assert.deepEqual(await center(ship), [550,350]);
   await page.keyboard.down("ArrowRight");
   await label.waitFor({ state: "hidden" });
   await page.waitForTimeout(710);
@@ -83,10 +83,21 @@ test("unpacked extension on a local page", async t => {
   await page.screenshot({path:path.join(results,"chasing.png")});
   await page.waitForTimeout(1100);
   const parked = await center(ship);
-  assert(Math.abs(parked[0]-locked[0]+62)<.01);
+  assert.deepEqual(parked, locked);
   await page.waitForTimeout(300);
   assert.deepEqual(await center(ship), parked);
   assert.deepEqual(await center(aim), locked);
+  // Mouse motion takes back control. Lock on the new point before arrival.
+  await page.mouse.move(560,350);
+  await label.waitFor({ state: "hidden" });
+  await label.waitFor();
+  assert.deepEqual(await center(aim), [560,350]);
+  assert((await center(ship))[0] > 600);
+  await page.waitForTimeout(1700);
+  assert.deepEqual(await center(ship), [560,350]);
+  assert(await page.evaluate(() => document.elementFromPoint(560,350).tagName === "BUTTON"));
+  await page.mouse.click(560,350);
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "BUTTON");
   await page.keyboard.press("ArrowUp");
   await page.waitForTimeout(80);
   assert.equal((await center(aim))[1], 346);
@@ -130,6 +141,39 @@ test("unpacked extension on a local page", async t => {
   assert.equal(await ship.count(), 0);
   assert.deepEqual(errors, []);
   console.log("Launched and switched", ids.length, "ships");
+});
+
+test("Chrome New Tab offers a separate flight with the unmodified extension", async t => {
+  const context = await chromium.launchPersistentContext("", {
+    ...browserOptions, headless: true, ignoreDefaultArgs: ["--disable-extensions"],
+    args: ["--disable-extensions-except="+source, "--load-extension="+source]
+  });
+  t.after(() => context.close());
+  const page = context.pages()[0];
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 6000 });
+  await page.goto("chrome://newtab/", { waitUntil: "domcontentloaded" });
+  const newTabUrl = page.url();
+  console.log("Chrome New Tab URL", newTabUrl);
+  await worker.evaluate(() => chrome.storage.local.set({ship:"fighter"}));
+  await worker.evaluate(() => chrome.action.openPopup());
+  const client = await context.newCDPSession(page);
+  await page.waitForTimeout(600);
+  const { targetInfos } = await client.send("Target.getTargets");
+  const { targetId } = targetInfos.find(info => info.url.endsWith("/hangar.html"));
+  const { sessionId } = await client.send("Target.attachToTarget", {targetId});
+  const flight = context.waitForEvent("page", { predicate: p => p.url().includes("?flight="), timeout: 6000 });
+  await client.send("Target.sendMessageToTarget", {
+    sessionId, message: JSON.stringify({ id:1, method:"Runtime.evaluate", params:{
+      expression:'if(document.querySelector("#launch").textContent === "Open flight preview") document.querySelector("#launch").click()'
+    }})
+  });
+  const preview = await flight;
+  await preview.locator(".ship").waitFor({timeout:5000});
+  assert.equal(await preview.evaluate(() => cursorProbe.active()), "fighter");
+  assert.equal(await preview.locator("#launch").textContent(), "Dock Fighter");
+  assert.notEqual(page, preview);
+  assert.equal(page.url(), newTabUrl);
+  assert.equal(page.isClosed(), false);
 });
 
 test("standalone preview, frame timing and idle stop", async t => {
@@ -181,7 +225,7 @@ test("standalone preview, frame timing and idle stop", async t => {
     }, hz);
     console.log(report);
     assert(Math.abs(report.distance-105) < .02);
-    assert.deepEqual([report.x, report.y, report.pending], [488,310,0]);
+    assert.deepEqual([report.x, report.y, report.pending], [550,310,0]);
     assert(report.draws < 80);
   }
 });
