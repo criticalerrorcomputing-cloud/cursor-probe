@@ -48,11 +48,15 @@
       <button id="launch" class="cta" disabled>Launch</button>
       <p id="notice" role="status" hidden></p>
       <div class="packs">
-        <button id="skins" aria-controls="gallery" aria-label="View skins, Christmas Probe">
-          <span class="portrait" aria-hidden="true"></span>
-          <span><small>Skins ›</small>Christmas Probe</span>
+        <button id="skins" aria-controls="gallery">
+          <span class="samples" aria-hidden="true">
+            <span class="portrait" data-skin="alien"></span>
+            <span class="portrait" data-skin="dragon"></span>
+            <span class="portrait" data-skin="christmas"></span>
+          </span>
+          <span>Skins store<small id="summary"></small></span>
+          <span class="browse" aria-hidden="true">›</span>
         </button>
-        <button id="quick-buy" class="buy cta">Buy · $1</button>
       </div>
       <div id="import" hidden>
         <input type="file" id="file" accept=".json" hidden>
@@ -82,10 +86,12 @@
     <div id="gallery" hidden>
       <div class="gallery-heading">
         <button id="back">‹ Hangar</button>
-        <strong>Probe skins</strong>
+        <strong>Skins store</strong>
       </div>
+      <div id="catalog" aria-label="Skin previews"></div>
+      <div id="skin-detail" hidden>
       <div class="display">
-        <div id="portrait" class="portrait" role="img" aria-label="Christmas Probe in a Santa hat with striped antennas"></div>
+        <div id="portrait" class="portrait" role="img"></div>
         <div class="views" role="group" aria-label="Preview angle">
           <button class="portrait" aria-pressed="true" aria-label="Three-quarter view"></button>
           <button class="portrait front" aria-pressed="false" aria-label="Front view"></button>
@@ -93,11 +99,15 @@
         </div>
       </div>
       <div class="details">
-        <h2>Christmas Probe</h2>
-        <p id="terms">One-time purchase · $1 USD</p>
-        <button id="buy" class="buy cta">Buy · $1</button>
+        <span id="tier" class="rarity"></span>
+        <h2></h2>
+        <p id="terms"></p>
+        <button id="buy" class="buy cta"></button>
         <p id="cart-status" role="status" hidden></p>
-        <p id="delivery">Opens your CEC cart. After checkout, import the skin file from your order email.</p>
+        <p id="delivery"></p>
+      </div>
+      </div>
+      <div class="store-foot">
         <button id="restore" class="secondary">Import skin</button>
       </div>
     </div>

@@ -1,12 +1,13 @@
 const params = new URLSearchParams(location.search);
 const flightId = params.get("flight");
-const autoLaunch = Object.hasOwn(fleet, flightId) || flightId === "christmas";
+const autoLaunch = Object.hasOwn(fleet, flightId) || Object.hasOwn(skinStore, flightId);
 const installed = location.protocol === "chrome-extension:";
 const preview = !installed || autoLaunch || params.has("skins");
 const get = selector => document.querySelector(selector);
 const ships = Object.keys(fleet);
 const launch = get("#launch");
-let selected, active, tabId, revision = 0, previewOnly = false, model, christmas;
+const owned = new Map();
+let selected, active, tabId, revision = 0, previewOnly = false, model;
 const settings = { speed:1, explore:!matchMedia("(prefers-reduced-motion: reduce)").matches, wingmen:false, arrowsOnly:false };
 const request = command => chrome.runtime.sendMessage({ command, tabId, ship: selected });
 
@@ -43,7 +44,7 @@ async function select(id) {
   const num = value => String(value).padStart(2, "0");
   get(".meter").textContent = num(ships.indexOf(id)+1) + " / " + num(ships.length);
   update();
-  const hull = id === "christmas" ? "probe" : id;
+  const hull = owned.get(id)?.id || id;
   const script = document.createElement("script");
   script.src = "models/" + hull + ".js";
   script.async = false;
@@ -54,7 +55,7 @@ async function select(id) {
   });
   script.remove();
   if (token !== revision) return;
-  model = id === "christmas" ? christmas : cursorProbeAsset;
+  model = owned.get(id) || cursorProbeAsset;
   const draw = await createShip(get("canvas"), model);
   if (token !== revision) return;
   const probe = model.id === "probe";
@@ -84,67 +85,150 @@ async function select(id) {
   if (token === revision) launch.disabled = false;
 }
 
-function addChristmas(asset) {
-  christmas = asset;
-  if (!ships.includes("christmas")) ships.push("christmas");
-  fleet.christmas = "Christmas Probe";
-  get("#quick-buy").textContent = "Use skin";
-  get("#buy").textContent = "Use Christmas Probe";
-  get("#terms").textContent = "Installed";
-  get("#delivery").textContent = "Select this skin to fly it from the hangar.";
-  get("#restore").textContent = "Reimport skin";
+function addSkin(asset) {
+  const id = asset.skin;
+  owned.set(id, asset);
+  if (!ships.includes(id)) ships.push(id);
+  fleet[id] = skinStore[id].name;
+}
+
+let viewing = null, checking = null;
+const price = skin => "$" + (skin.cents/100).toFixed(2);
+const descriptions = {
+  dragon:"Polished gold scales, crimson wings and amber eyes that glow beneath the brow.",
+  alien:"A glossy teal shell with warm lights and drops of slime hanging from the hull.",
+  "neo-cyberpunk":"Violet armor and electric blue engine lights on the Battleship’s swept wings.",
+  police:"White armor, black rails and red and blue markings for the Dreadnaught.",
+  "commoditizer-fighter":"A weathered utility fighter with broad wings and twin banks of engines.",
+  "commoditizer-titan":"A long cargo hull with ribbed containers and worn ivory plating."
+};
+
+function renderCatalog() {
+  const list = get("#catalog");
+  list.replaceChildren();
+  const count = Object.keys(skinStore).length;
+  get("#summary").textContent = count + " skins · " + (owned.size ? owned.size + " installed" : "2 Legendary");
+  for (const [id, skin] of Object.entries(skinStore)) {
+    if (id === "dragon") {
+      const divider = document.createElement("div");
+      divider.className = "store-divider";
+      divider.textContent = ships.some(key => owned.has(key) && key !== "christmas") ? "Fleet skins" : "Coming soon";
+      list.append(divider);
+    }
+    const card = document.createElement("button");
+    card.className = "skin-card";
+    card.dataset.skin = id;
+    card.dataset.tier = skin.tier;
+    card.innerHTML = '<span class="rarity"></span><b></b><span class="skin-image"><span class="portrait"></span></span><strong></strong>';
+    card.querySelector(".rarity").textContent = skin.tier;
+    card.querySelector("b").textContent = owned.has(id) ? "Owned" : price(skin);
+    card.querySelector(".portrait").dataset.skin = id;
+    card.querySelector("strong").textContent = skin.name;
+    card.onclick = () => showSkin(id);
+    list.append(card);
+  }
+}
+
+function cancelCheck() {
+  checking?.abort();
+  checking = null;
+  get("#cart-status").hidden = true;
+  get("#buy").disabled = false;
 }
 
 function showGallery(open) {
+  cancelCheck();
+  const previous = viewing;
+  viewing = null;
   get("#hangar").hidden = open;
   get("#gallery").hidden = !open;
-  get(open ? "#back" : "#skins").focus();
+  get("#catalog").hidden = false;
+  get("#skin-detail").hidden = true;
+  get("#back").textContent = "‹ Hangar";
+  get("#restore").textContent = "Import skin";
+  if (open) renderCatalog();
+  const priorCard = previous && get('.skin-card[data-skin="'+previous+'"]');
+  (open ? priorCard || get("#back") : get("#skins")).focus();
+}
+
+function showSkin(id) {
+  cancelCheck();
+  viewing = id;
+  const skin = skinStore[id], installedSkin = owned.has(id);
+  get("#catalog").hidden = true;
+  get("#skin-detail").hidden = false;
+  get("#skin-detail").dataset.tier = skin.tier;
+  get("#back").textContent = "‹ All skins";
+  get("#back").focus();
+  get("#portrait").dataset.skin = id;
+  for (const view of document.querySelectorAll(".views button")) view.dataset.skin = id;
+  get(".views .front").ariaLabel = id === "christmas" ? "Front view" : "Top view";
+  get(".views button").click();
+  get("#tier").textContent = skin.tier;
+  get("#skin-detail h2").textContent = skin.name;
+  get("#terms").textContent = installedSkin ? "Installed" :
+    (skin.variant ? "One-time purchase" : "Coming soon") + " · " + price(skin) + " USD";
+  get("#buy").hidden = !installedSkin && !skin.variant;
+  get("#buy").textContent = installedSkin ? "Use " + skin.name : "Buy · " + price(skin);
+  get("#delivery").textContent = installedSkin ? "Select this skin to fly it from the hangar." :
+    skin.variant ? "Opens your CEC cart. After checkout, import the skin file from your order email." :
+    descriptions[id];
+  get("#restore").textContent = installedSkin ? "Reimport skin" : "Import skin";
 }
 
 async function buySkin() {
-  if (christmas) {
-    await select("christmas");
+  const id = viewing, skin = skinStore[id];
+  if (owned.has(id)) {
     showGallery(false);
+    await select(id);
     launch.focus();
     return;
   }
+  if (!skin?.variant || checking) return;
   const store = "https://www.criticalerrorcomputing.com";
-  const variant = 57648580493476;
   const status = get("#cart-status");
-  const buttons = document.querySelectorAll(".buy");
-  showGallery(true);
+  const controller = checking = new AbortController();
   status.hidden = false;
   status.textContent = "Checking availability…";
-  buttons.forEach(b => b.disabled = true);
+  get("#buy").disabled = true;
   try {
-    // Only contact the store on Buy. Check the public listing, since a
-    // draft variant can still be marked available in Shopify Admin.
-    const response = await fetch(store + "/products/cursor-probe-christmas.js", {
+    const response = await fetch(store + "/products/" + skin.handle + ".js", {
       credentials:"omit", referrerPolicy:"no-referrer", cache:"no-store",
-      signal:AbortSignal.timeout(8000)
+      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])
     });
+    if (controller.signal.aborted) return;
     if (response.status === 404) {
       status.textContent = "Coming soon. This skin isn’t on sale yet.";
       return;
     }
     if (!response.ok) throw new Error("Store unavailable");
-    const product = await response.json();
-    const item = product.variants.find(v => v.id === variant);
-    if (!item?.available || item.price !== 100) {
-      status.textContent = "This skin is currently unavailable at $1.";
+    const item = (await response.json()).variants.find(v => v.id === skin.variant);
+    if (controller.signal.aborted) return;
+    if (item?.available && id === "christmas" && item.price === 99 && skin.cents === 100) {
+      skin.cents = 99;
+      showSkin(id);
+      status.hidden = false;
+      status.textContent = "Price dropped to $0.99. Click Buy to continue.";
       return;
     }
-    // Shopify's storefront flag lands on the cart with one skin.
-    const url = store + "/cart/" + variant + ":1?storefront=true";
+    if (!item?.available || item.price !== skin.cents) {
+      status.textContent = "This skin is currently unavailable at " + price(skin) + ".";
+      return;
+    }
+    const url = store + "/cart/" + skin.variant + ":1?storefront=true";
     if (installed) await chrome.tabs.create({ url });
     else location.assign(url);
     status.hidden = true;
   } catch {
-    status.textContent = "Couldn’t reach the CEC store. Try again.";
+    if (!controller.signal.aborted) status.textContent = "Couldn’t reach the CEC store. Try again.";
   } finally {
-    buttons.forEach(b => b.disabled = false);
+    if (checking === controller) {
+      checking = null;
+      get("#buy").disabled = false;
+    }
   }
 }
+
 
 function renderLog(totals) {
   const secs = Math.floor(totals.seconds || 0);
@@ -175,6 +259,8 @@ function renderLog(totals) {
 function setupControls() {
   const journal = get("#journal");
   get("#log").onclick = () => {
+    cancelCheck();
+    viewing = null;
     const open = journal.hidden;
     journal.hidden = !open;
     get("#hangar").hidden = open;
@@ -225,15 +311,18 @@ function setupControls() {
   });
   get(".packs").hidden = params.has("skins");
   get("#import").hidden = !params.has("skins");
+  renderCatalog();
   get("#skins").onclick = () => showGallery(true);
-  get("#back").onclick = () => showGallery(false);
-  get("#quick-buy").onclick = get("#buy").onclick = buySkin;
+  get("#back").onclick = () => showGallery(!!viewing);
+  get("#buy").onclick = buySkin;
   const views = document.querySelectorAll(".views button");
   for (const view of views) view.onclick = () => {
     get("#portrait").className = view.className;
+    get("#portrait").ariaLabel = skinStore[viewing].name+" · "+view.ariaLabel;
     views.forEach(b => b.setAttribute("aria-pressed", String(b === view)));
   };
   get("#restore").onclick = () => {
+    cancelCheck();
     if (installed) return chrome.tabs.create({ url:chrome.runtime.getURL("hangar.html?skins=1") });
     showGallery(false);
     get("#import").hidden = false;
@@ -246,15 +335,16 @@ function setupControls() {
     event.target.value = "";
     const feedback = get("#feedback");
     try {
-      const text = file.size <= 512*1024 && await file.text();
-      const asset = await readChristmas(text);
+      const text = Object.values(skinStore).some(s => s.size === file.size) && await file.text();
+      const asset = await readSkin(text);
       if (!asset) {
         feedback.textContent = "Unrecognized skin. Choose the original file from your order.";
         return;
       }
-      if (installed) await chrome.storage.local.set({ christmas:text, ship:"christmas" });
-      addChristmas(asset);
-      await select("christmas");
+      if (installed) await chrome.storage.local.set({ [asset.skin]:text, ship:asset.skin });
+      addSkin(asset);
+      renderCatalog();
+      await select(asset.skin);
       feedback.textContent = installed ? "Saved! Launch here to preview, or open Cursor Probe on a website." :
         "Preview only. Import in the extension to keep this skin.";
     } catch {
@@ -266,9 +356,12 @@ function setupControls() {
 async function init() {
   let ship = "probe";
   if (installed) {
-    const prefs = await chrome.storage.local.get({ ship, ...settings, christmas:null, totals:{} });
-    const asset = await readChristmas(prefs.christmas);
-    if (asset) addChristmas(asset);
+    const prefs = await chrome.storage.local.get({ ship, ...settings, totals:{} });
+    const files = await chrome.storage.local.get(Object.keys(skinStore));
+    for (const id of Object.keys(skinStore)) {
+      const asset = await readSkin(files[id],id);
+      if (asset) addSkin(asset);
+    }
     if (Object.hasOwn(fleet, prefs.ship)) ship = prefs.ship;
     settings.speed = prefs.speed;
     settings.explore = prefs.explore;

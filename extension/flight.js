@@ -65,7 +65,7 @@ globalThis.cursorProbe = (() => {
 
   // Nozzle centers in the centered mesh coordinates (forward, up, side).
   // Each row describes a symmetrical pair, or a single centerline port.
-  function enginePorts(id) {
+  function enginePorts(id, custom) {
     const fighter = [[-.49,.025,.072],[-.36,-.08,.11]];
     const layouts = {
       probe:[[-.324,-.08,.078]],
@@ -79,7 +79,7 @@ globalThis.cursorProbe = (() => {
       dreadnaught:[[-.47,.103,.052],[-.46,.06,.064],[-.425,.046,0],[-.48,-.042,.052]],
       titan:[[-.49,0,.12]]
     };
-    return layouts[id].flatMap(([x,y,z]) => (z ? [-z,z] : [0]).map(side => ({point:[x,y,side]})));
+    return (custom || layouts[id]).flatMap(([x,y,z]) => (z ? [-z,z] : [0]).map(side => ({point:[x,y,side]})));
   }
 
   // Measure the wake along the actual path so changing cruise speed or
@@ -228,7 +228,7 @@ globalThis.cursorProbe = (() => {
       return node;
     };
     const bracket = element("div", "bracket");
-    const ports = enginePorts(asset.id);
+    const ports = enginePorts(asset.id, asset.ports);
     const showTrail = createTrail(element("canvas", "boost"), ports);
     const pulses = new Set();
     const wings = [-1, 1].map(side => {

@@ -281,11 +281,47 @@ test("unpacked extension on a local page", async t => {
     await owned.click("#next");
     await owned.waitForSelector("#launch:enabled");
     await owned.click("#skins");
+    await owned.click(".skin-card[data-skin=christmas]");
     assert.equal(await owned.textContent("#buy"), "Use Christmas Probe");
     await owned.click("#buy");
     await owned.waitForSelector("#launch:enabled");
     assert.equal(await owned.textContent("h1"), "Christmas Probe");
     console.log("Verified Christmas file import, persistence, preview and website launch");
+  }
+  if (process.env.CEC_SKINS) {
+    const skins = ["dragon","alien","police","neo-cyberpunk","commoditizer-fighter","commoditizer-titan"];
+    for (const id of skins) {
+      const pack = path.join(process.env.CEC_SKINS,id+".cecskin.json");
+      if (id === "dragon") {
+        const altered = fs.readFileSync(pack);
+        altered[altered.length-6] ^= 1;
+        await settings.setInputFiles("#file",{name:"altered.json",mimeType:"application/json",buffer:altered});
+        await settings.getByText(/Unrecognized skin/).waitFor();
+      }
+      await settings.setInputFiles("#file",pack);
+      await settings.waitForFunction(id => document.querySelector("h1").textContent === skinStore[id].name &&
+        !document.querySelector("#launch").disabled,id);
+      assert.equal(await invoke("launch",id),id);
+      assert.equal(await ship.count(),1);
+    }
+    assert.equal(await invoke("toggle"),null);
+    await settings.reload();
+    await settings.waitForSelector("#launch:enabled");
+    assert.equal(await settings.textContent("h1"),"Commoditizer Titan");
+    const fresh = await context.newPage();
+    await fresh.goto(new URL("hangar.html",worker.url()).href);
+    await fresh.waitForSelector("#launch:enabled");
+    await fresh.click("#skins");
+    for(const id of skins){
+      const card = fresh.locator(".skin-card[data-skin="+id+"]");
+      assert.equal(await card.locator("b").textContent(),"Owned");
+      await card.click();
+      await fresh.click("#buy");
+      await fresh.waitForSelector("#launch:enabled");
+      assert.equal(await fresh.textContent("h1"),await fresh.evaluate(id=>skinStore[id].name,id));
+      await fresh.click("#skins");
+    }
+    console.log("Verified six additional skin files, rejection of altered data, website launch and persistence");
   }
   assert.deepEqual(errors, []);
   console.log("Launched and switched", ids.length, "ships");
@@ -323,6 +359,30 @@ test("skin previews stay local and Buy opens one available skin in the CEC cart"
   assert((await page.locator("main").boundingBox()).height <= 600);
   await page.click("#skins");
   const portrait = page.locator("#portrait");
+  assert.equal(await page.locator(".skin-card").count(),7);
+  assert((await page.locator("main").boundingBox()).height <= 600);
+  const previews = new Set();
+  for (const [id, tier, amount] of [
+    ["dragon","Legendary","$4.99"],["alien","Legendary","$4.99"],
+    ["neo-cyberpunk","Uncommon","$1.99"],["police","Uncommon","$1.99"],
+    ["commoditizer-fighter","Common","$0.99"],["commoditizer-titan","Common","$0.99"]
+  ]) {
+    const card = page.locator(".skin-card[data-skin="+id+"]");
+    assert.equal(await card.locator("b").textContent(),amount);
+    await card.click();
+    assert.equal(await page.textContent("#tier"),tier);
+    assert.equal(await page.locator("#buy").isVisible(),false);
+    previews.add(await portrait.evaluate(el=>getComputedStyle(el).backgroundImage));
+    for(const angle of ["front","side"]) {
+      await page.click(".views ."+angle);
+      assert.equal(await portrait.getAttribute("data-skin"),id);
+      assert(await portrait.evaluate((el,a)=>el.classList.contains(a),angle));
+    }
+    assert((await page.locator("main").boundingBox()).height <= 600);
+    await page.click("#back");
+  }
+  assert.equal(previews.size,6);
+  await page.click(".skin-card[data-skin=christmas]");
   assert(await portrait.evaluate(el => getComputedStyle(el).backgroundImage.startsWith('url("data:image/webp')));
   for (const angle of ["front","side"]) {
     await page.click(".views ."+angle);
@@ -330,7 +390,7 @@ test("skin previews stay local and Buy opens one available skin in the CEC cart"
   }
   assert.deepEqual(calls, []);
   await page.click("#buy");
-  await page.getByText(/Coming soon/).waitFor();
+  await page.locator("#cart-status").filter({hasText:/Coming soon/}).waitFor();
   assert((await page.locator("main").boundingBox()).height <= 600);
   for (item of [{id:57648580493476,available:false,price:100},
     {id:1,available:true,price:100},{id:57648580493476,available:true,price:500}]) {
@@ -341,12 +401,16 @@ test("skin previews stay local and Buy opens one available skin in the CEC cart"
   assert.deepEqual(calls,Array(4).fill(listing));
   assert.deepEqual(await page.evaluate(() => destinations), []);
   item = {id:57648580493476,available:true,price:100};
-  for (const button of ["#buy","#quick-buy"]) {
-    if (button === "#quick-buy") await page.click("#back");
-    await page.click(button);
-    await page.waitForSelector("#buy:enabled");
-  }
-  assert.deepEqual(calls.slice(4),[listing,listing]);
+  await page.click("#buy");
+  await page.waitForSelector("#buy:enabled");
+  item.price = 99;
+  await page.click("#buy");
+  await page.waitForSelector("#buy:enabled");
+  assert.equal(await page.textContent("#buy"),"Buy · $0.99");
+  assert.deepEqual(await page.evaluate(() => destinations), [cart]);
+  await page.click("#buy");
+  await page.waitForSelector("#buy:enabled");
+  assert.deepEqual(calls.slice(4),[listing,listing,listing]);
   assert.deepEqual(await page.evaluate(() => destinations), [cart,cart]);
 });
 

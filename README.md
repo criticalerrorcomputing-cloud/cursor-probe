@@ -59,11 +59,13 @@ Both versions of Probe share the 13,388-triangle CEC hull to keep the painted pa
 
 ## Optional skins
 
-All 11 ships are free. Click **Skins** in the popup to see Christmas Probe from three angles. **Buy · $1** checks the CEC listing and, when available, opens the Shopify cart with one Christmas Probe skin. Review your cart before paying. The extension shows a message if the skin is unavailable.
+All 11 original ships are free. Open **Skins store** directly under Launch or Dock. Select a skin to see its rarity, price and three preview angles. Use **All skins** to compare another ship.
 
-![Christmas Probe preview and purchase controls](skins.png)
+![Skins store showing Christmas Probe and six fleet skins](skins.png)
 
-After purchase, save the original `.cecskin.json` from your order email. Open **Skins → Import skin** in the extension and choose that file. It adds Christmas Probe to the ship picker. **Use skin** then replaces the Buy button. Keep the file to reinstall on another device.
+**Buy** checks the CEC listing and opens the Shopify cart with one copy of the selected skin. Review your cart before paying. Christmas Probe is available separately. The six upcoming designs are previews until sales open.
+
+Save the original `.cecskin.json` from your order email. Open **Skins store → Import skin** and choose that file in the new tab. The skin joins the ship picker and appears as **Owned** in the store. Select it there to use it, or switch ships in the hangar. Keep your file to reinstall on another device.
 
 The extension checks the file's SHA-256 digest before reading its model and textures. The file stays in local extension storage. The standalone HTML preview keeps imports only until you close or refresh it. No payment details enter the extension.
 

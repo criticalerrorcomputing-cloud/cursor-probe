@@ -12,13 +12,36 @@ globalThis.fleet = {
   titan: "Titan"
 };
 
-// Only accept the exact data file from CEC. Never load scripts from a pack.
-globalThis.readChristmas = async text => {
-  if (typeof text !== "string" || text.length !== 310229) return null;
+globalThis.skinStore = {
+  christmas: { name:"Christmas Probe", tier:"Limited", cents:100, size:310229,
+    handle:"cursor-probe-christmas", variant:57648580493476,
+    hash:"7b5680eb4c6f7861cbbddd81cc139d2cfd9b608149887a2d3dc8768d0593132b" },
+  "dragon": { name:"Dragon Titan", tier:"Legendary", cents:499, size:1452196,
+    hash:"07771c1a99a7fa517f37c0322ba0941f3d43b49ae925c5484d3adfcd65edf96b" },
+  "alien": { name:"Alien Cruiser", tier:"Legendary", cents:499, size:702224,
+    hash:"6982239ddbd4c8abe8c5c0968e2f32d434e480c95a316453cdd5f7848b0e0471" },
+  "neo-cyberpunk": { name:"Neo Cyberpunk Battleship", tier:"Uncommon", cents:199, size:627181,
+    hash:"64cb37b02bcb3ae8d3fd09fe10a407ef82d57b9ecbe6d9409663f1c74321e821" },
+  "police": { name:"Police Dreadnaught", tier:"Uncommon", cents:199, size:574024,
+    hash:"0db987ed2924d8789538d39410b86b68e15e1aa2c39f8d0e9e38bf2bcda1f14b" },
+  "commoditizer-fighter": { name:"Commoditizer Fighter", tier:"Common", cents:99, size:582885,
+    hash:"1e2492c1363d4cbc2b75946e3cf4353d2667507e44f00d82b9b415719a7b268e" },
+  "commoditizer-titan": { name:"Commoditizer Titan", tier:"Common", cents:99, size:595923,
+    hash:"e7a76601a665f4bf2edc729cbe5dc446f4d35b2e0c4058f4999611b156252caa" },
+};
+
+// A skin is local model data. Check its exact content before parsing it.
+globalThis.readSkin = async (text, expected) => {
+  if (typeof text !== "string") return null;
+  const ids = Object.keys(skinStore).filter(id =>
+    (!expected || id === expected) && skinStore[id].size === text.length);
+  if (!ids.length) return null;
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
-  if (hex !== "7b5680eb4c6f7861cbbddd81cc139d2cfd9b608149887a2d3dc8768d0593132b") return null;
-  return JSON.parse(text);
+  const id = ids.find(key => skinStore[key].hash === hex);
+  if (!id) return null;
+  const data = JSON.parse(text);
+  return data.skin === id ? data : null;
 };
 
 // Only aggregate counters are kept. Never store URLs, page text or positions.

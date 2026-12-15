@@ -12,11 +12,12 @@ async function control(tabId, command, ship) {
     await chrome.scripting.executeScript({ target, func: () => globalThis.cursorProbe.stop() });
     if (command !== "launch" || ship === active) return null;
   }
-  const skin = ship === "christmas" ? await readChristmas((await chrome.storage.local.get("christmas")).christmas) : null;
+  const skin = Object.hasOwn(skinStore,ship) ?
+    await readSkin((await chrome.storage.local.get(ship))[ship],ship) : null;
   if (!skin && !Object.hasOwn(fleet, ship)) ship = "probe";
   await chrome.scripting.executeScript({
     target,
-    files: ["models/" + (skin ? "probe" : ship) + ".js", "renderer.js", "reticles.js", "flight.js"]
+    files: ["models/" + (skin?.id || ship) + ".js", "renderer.js", "reticles.js", "flight.js"]
   });
   const [{ result }] = await chrome.scripting.executeScript({
     target, args: [skin], func: model => globalThis.cursorProbe.start(model || globalThis.cursorProbeAsset)
