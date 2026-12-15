@@ -197,6 +197,8 @@ function setupControls() {
     get("output").value = speed.value+"×";
     get("#follow").setAttribute("aria-pressed", String(!settings.arrowsOnly));
     get("#arrowsOnly").setAttribute("aria-pressed", String(settings.arrowsOnly));
+    get("#wander").hidden = settings.arrowsOnly;
+    get("#drag-hint").hidden = !settings.arrowsOnly;
     explore.disabled = settings.arrowsOnly;
     explore.checked = settings.explore && !settings.arrowsOnly;
     get("#wingmen").checked = settings.wingmen;

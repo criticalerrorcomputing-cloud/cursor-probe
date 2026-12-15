@@ -82,11 +82,35 @@ test("unpacked extension on a local page", async t => {
   await worker.evaluate(() => chrome.storage.local.set({arrowsOnly:true}));
   await page.waitForTimeout(80);
   await page.mouse.move(950,500);
-  await page.waitForTimeout(150);
-  assert.deepEqual(await center(aim), [550,350]);
+  await page.waitForTimeout(220);
+  assert.deepEqual(await center(aim), [950,500]);
   assert.deepEqual(await center(ship), [550,350]);
+  assert.equal(await page.locator(".bracket").isVisible(),false);
+  await page.evaluate(() => {
+    window.targetClicks = 0;
+    document.querySelector("button").onclick = () => window.targetClicks++;
+  });
   await page.mouse.click(550,350);
   assert.equal(await page.evaluate(() => document.activeElement.tagName), "BUTTON");
+  assert.equal(await page.evaluate(() => targetClicks),1);
+  // Grab off-center and drag the ship away from the button. An ordinary
+  // movement afterwards should move only the sight back to that button.
+  await page.mouse.move(559,355);
+  await page.mouse.down();
+  await page.mouse.move(789,225,{steps:8});
+  await page.mouse.up();
+  await page.mouse.move(550,350);
+  await page.locator(".bracket").waitFor();
+  assert.deepEqual(await center(ship),[780,220]);
+  assert.deepEqual(await center(aim),[550,350]);
+  assert.equal(await page.evaluate(() => targetClicks),1);
+  await page.mouse.move(780,220);
+  await page.mouse.down();
+  await page.mouse.move(550,350,{steps:4});
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  assert.equal(await page.evaluate(() => targetClicks),1);
+  assert.deepEqual(await center(ship),[550,350]);
   await worker.evaluate(() => chrome.storage.local.set({arrowsOnly:false}));
   await page.waitForTimeout(80);
   await page.keyboard.down("ArrowRight");
@@ -439,7 +463,7 @@ test("Chrome New Tab offers a separate flight with the unmodified extension", as
   assert.equal(page.isClosed(), false);
 });
 
-test("Explore stays parked until arrow input and stops on release", async t => {
+test("Explore aims with the mouse while arrow flight and dragging move the ship independently", async t => {
   const browser = await chromium.launch({ ...browserOptions, headless:true });
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1200,height:700}});
@@ -459,6 +483,9 @@ test("Explore stays parked until arrow input and stops on release", async t => {
   };
   assert.deepEqual(await center(),[600,350]);
   await page.mouse.move(1195,690);
+  await page.clock.runFor(160);
+  assert.deepEqual(await center(".aim"),[1195,690]);
+  assert.deepEqual(await center(),[600,350]);
   await page.mouse.click(600,350);
   await page.clock.runFor(180);
   assert.equal(await page.locator(".bubble").isVisible(),false);
@@ -469,6 +496,7 @@ test("Explore stays parked until arrow input and stops on release", async t => {
   await page.keyboard.press("ArrowUp");
   await page.clock.runFor(50);
   assert.deepEqual(await center(),[600,346]);
+  assert.deepEqual(await center(".aim"),[600,350]);
   await page.keyboard.down("ArrowRight");
   await page.clock.runFor(500);
   const normal = await center();
@@ -481,21 +509,75 @@ test("Explore stays parked until arrow input and stops on release", async t => {
   assert(await page.locator(".pulse").count() > 0);
   const end = await center();
   assert(Math.abs(end[0]-normal[0]-210)<8 && end[1] === 346);
-  assert.deepEqual(await center(".aim"),end);
+  assert.deepEqual(await center(".aim"),[380,90]);
+  assert(await page.locator(".label").isVisible());
   await page.keyboard.up("ArrowRight");
   await page.keyboard.up("Space");
   await page.keyboard.up("ShiftLeft");
   await page.mouse.move(15,680);
   await page.clock.runFor(1500);
   assert.deepEqual(await center(),end);
+  assert.deepEqual(await center(".aim"),[15,680]);
   assert(await page.locator(".label").isVisible());
   await page.clock.fastForward(20000);
   await page.clock.runFor(500);
   assert.deepEqual(await center(),end);
+  const flown = await page.evaluate(() => flightBook.totals.distance);
+  await page.mouse.move(Math.round(end[0]),346);
+  await page.mouse.down();
+  await page.mouse.move(720,420,{steps:5});
+  await page.clock.runFor(80);
+  assert(Math.abs((await center())[0]-720)<1);
+  assert.equal((await center())[1],420);
+  await page.mouse.up();
+  await page.mouse.move(1000,160);
+  await page.clock.runFor(400);
+  assert.deepEqual(await center(".aim"),[1000,160]);
+  assert(Math.abs((await center())[0]-720)<1);
+  assert.equal(await page.evaluate(() => flightBook.totals.distance),flown);
+  await page.screenshot({path:path.join(results,"explore.png")});
+  // Dragging the page from elsewhere cannot pick up Probe in passing.
+  const dropped = await center();
+  await page.mouse.down();
+  await page.mouse.move(720,420);
+  await page.mouse.move(655,280);
+  await page.mouse.up();
+  await page.clock.runFor(200);
+  assert.deepEqual(await center(),dropped);
+  // A real link under both the start and end of a drag must not activate.
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "#unexpected";
+    link.style.cssText = "position:fixed;left:500px;top:300px;width:500px;height:200px";
+    document.body.append(link);
+  });
+  await page.mouse.move(720,420);
+  await page.mouse.down();
+  await page.mouse.move(820,440,{steps:5});
+  await page.mouse.up();
+  await page.clock.runFor(200);
+  assert.equal(await page.evaluate(() => location.hash),"");
+  assert(Math.abs((await center())[0]-820)<1);
+  // Dropping at an edge never scrolls. Steering there scrolls the page,
+  // while the mouse reticle continues to point elsewhere.
+  await page.evaluate(() => { document.body.style.minHeight="300vh"; });
+  await page.mouse.move(820,440);
+  await page.mouse.down();
+  await page.mouse.move(820,699,{steps:6});
+  await page.mouse.up();
+  await page.mouse.move(500,240);
+  await page.clock.runFor(300);
+  assert.equal(await page.evaluate(() => scrollY),0);
+  await page.keyboard.down("ArrowDown");
+  await page.clock.runFor(350);
+  await page.keyboard.up("ArrowDown");
+  assert((await page.evaluate(() => scrollY)) > 20);
+  assert.deepEqual(await center(".aim"),[500,240]);
+  await page.evaluate(() => { document.body.style.minHeight=""; window.scrollTo(0,0); });
   await page.evaluate(() => document.querySelector("#follow").click());
   assert(await page.isChecked("#explore"));
   await page.mouse.move(640,260);
-  await page.clock.runFor(1700);
+  await page.clock.runFor(2600);
   assert.deepEqual(await center(),[640,260]);
   await page.clock.runFor(10700);
   assert.equal(await page.locator(".aim").isVisible(),false);
@@ -503,7 +585,7 @@ test("Explore stays parked until arrow input and stops on release", async t => {
   await page.evaluate(() => document.querySelector("#arrowsOnly").click());
   await page.clock.runFor(1500);
   assert.deepEqual(await center(),midTrip);
-  assert.deepEqual(await center(".aim"),midTrip);
+  assert.deepEqual(await center(".aim"),[640,260]);
   assert(await page.locator(".label").isVisible());
 });
 

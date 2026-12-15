@@ -23,10 +23,11 @@
       <output for="speed">1×</output>
       <div class="steering" role="group" aria-label="Flight mode">
         <button id="follow" aria-pressed="true">Mouse + arrows</button>
-        <button id="arrowsOnly" aria-pressed="false" title="Stay parked until you steer with the arrow keys">Explore · arrows only</button>
+        <button id="arrowsOnly" aria-pressed="false" title="Aim with the mouse. Fly with the arrows or drag the ship.">Explore · arrows only</button>
       </div>
       <div class="modes">
-        <label title="Wander, chat, sing and nap after you stop moving.">
+        <span id="drag-hint" hidden>Mouse aims · Drag to move</span>
+        <label id="wander" title="Wander, chat, sing and nap after you stop moving.">
           <input type="checkbox" id="explore"> Wander when idle
         </label>
         <label title="Fly with two miniature copies of your ship">

@@ -2,10 +2,10 @@
 
 Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Choose a flight mode below the speed slider. Chrome remembers your selection and applies it to flights already in progress.
 
-- **Explore · arrows only** starts Probe parked in the center. Steer with the arrows and release to stop immediately. The reticle moves with the ship. Moving or clicking your mouse leaves Probe alone. Switching into Explore during flight parks him right where he is.
+- **Explore · arrows only** keeps the targeting reticle on your mouse while Probe stays parked. Steer him with the arrows or hold the left mouse button on his body and drag him. Release to leave him in place. You can point at one thing and fly somewhere else. Switching into Explore during flight parks him right where he is.
 - **Mouse + arrows** is the default. Move the mouse or steer the reticle with the arrow keys. When you stop, **Target Locked** appears. Probe keeps flying until he lands directly on the hotspot, facing forward.
 
-![Probe boosting with gold streaks and firing pink pulses in the hangar preview](preview.png)
+![Probe stays parked while the reticle locks onto the mouse in Explore](explore.png)
 
 Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both flight and held-arrow steering. At 1× the ship travels at 210 CSS pixels per second. Short blue trails follow every flight and fade on landing.
 
@@ -20,11 +20,13 @@ Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both
 
 ### While steering with the arrows
 
-- Hold **Left Shift** to double the selected ship speed. The blue streaks turn gold and stretch to twice their length. In Explore the reticle boosts with your ship.
+- Hold **Left Shift** to double the selected ship speed. The blue streaks turn gold and stretch to twice their length.
 - Tap **Space** to fire along the ship’s visible heading. Hold it for continuous fire. During a turn, each pulse follows the nose at the moment it leaves the ship. If Probe faces straight out of the screen, the first pulse follows the steering direction.
-- Hold an arrow against the edge of the window to scroll. Two arrows scroll diagonally at a corner. A scrollable panel under the reticle moves first, then the page. Release the arrows to stop scrolling.
+- Hold an arrow against the edge of the window to scroll. Two arrows scroll diagonally at a corner. Scrolling starts under the ship in Explore and under the reticle in Mouse + arrows. A scrollable panel moves first, then the page. Release the arrows to stop scrolling.
 
-Release the arrows to end these actions. Parking the mouse near an edge never starts a scroll. With mouse steering, Shift and Space keep their normal browser behavior. The effects work on all 11 ships and clicks pass through them.
+Release the arrows to end these actions. Parking the mouse or dragging Probe to an edge never starts a scroll. With mouse steering, Shift and Space keep their normal browser behavior. The effects work on all 11 ships. Ordinary clicks pass through the ship. Dragging Probe in Explore suppresses the click on drop.
+
+![Probe boosting with gold streaks and firing pink pulses in the hangar preview](preview.png)
 
 ## Try it
 

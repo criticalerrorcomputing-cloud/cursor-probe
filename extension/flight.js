@@ -189,6 +189,8 @@ globalThis.cursorProbe = (() => {
     let arrowsOnly = options.arrowsOnly === true;
     let leftShift = false, spaceCaptured = false, firing = false, nextShot = 0;
     let x = innerWidth/2, y = innerHeight/2, mouseUntil = 0;
+    // x/y steer the ship. In Explore the sight has its own mouse position.
+    let cursorX = x, cursorY = y, grab = null, dropClick = null;
     let scrollRemainderX = 0, scrollRemainderY = 0;
     let sx = arrowsOnly ? x : Math.max(40, x-235);
     let sy = arrowsOnly ? y : Math.min(innerHeight-40, y+115);
@@ -394,6 +396,7 @@ globalThis.cursorProbe = (() => {
     controller.configure = prefs => {
       if (Number.isFinite(prefs.speed)) speed = clamp(prefs.speed, .5, 3);
       if (typeof prefs.arrowsOnly === "boolean" && prefs.arrowsOnly !== arrowsOnly) {
+        endGrab();
         arrowsOnly = prefs.arrowsOnly;
         // Cancel an idle excursion or pointer chase right where the ship is.
         manual();
@@ -434,9 +437,9 @@ globalThis.cursorProbe = (() => {
     }
 
     // Mark the control under the hotspot without focusing or modifying it.
-    function scan() {
+    function scan(px, py) {
       bracket.hidden = true;
-      const hit = document.elementFromPoint(x, y)?.closest(
+      const hit = document.elementFromPoint(px, py)?.closest(
         'a[href],button,summary,input,select,textarea,[role="link"],[role="button"],[role="tab"]');
       if (!hit || hit.closest('[inert],:disabled,[aria-disabled="true"]')) return;
       const rect = hit.getBoundingClientRect();
@@ -551,22 +554,22 @@ globalThis.cursorProbe = (() => {
         steer((arrowsOnly ? velocity : AIM_SPEED*speed)*held, held);
       }
       last = now;
-      const locked = keys.size === 0 && now >= mouseUntil;
+      const locked = (arrowsOnly || !keys.size) && !grab?.moving && now >= mouseUntil;
+      const aimX = arrowsOnly ? cursorX : x, aimY = arrowsOnly ? cursorY : y;
       aim.classList.toggle("locked", locked);
       aim.hidden = !!trip;
       label.hidden = !locked || !!trip || petAt !== null;
-      place(aim, x, y);
-      place(label, inset(x, innerWidth, 65), y < 68 ? y+52 : y-52);
+      place(aim, aimX, aimY);
+      place(label, inset(aimX, innerWidth, 65), aimY < 68 ? aimY+52 : aimY-52);
       if (!locked || trip) {
         bracket.hidden = true;
         scanned = false;
       } else if (!scanned) {
-        scan();
+        scan(aimX, aimY);
         scanned = true;
       }
 
-      // Explore moves the ship and reticle together. Use the arrow vector for
-      // the pose even at an edge, where the ship is steering but scrolling.
+      // The ship's heading and edge scrolling stay independent of the mouse.
       const tx = trip?.x ?? x, ty = trip?.y ?? y;
       const dx = arrowsOnly ? vx : tx-sx, dy = arrowsOnly ? vy : ty-sy;
       const distance = Math.hypot(dx, dy);
@@ -589,7 +592,7 @@ globalThis.cursorProbe = (() => {
         if (boosting) count("boost", moved/velocity);
         if (wingmen) count("formation", moved);
       }
-      if (!flying && locked && inFlight) {
+      if (!flying && (arrowsOnly || locked) && inFlight) {
         inFlight = false;
         count("landings");
       }
@@ -631,7 +634,7 @@ globalThis.cursorProbe = (() => {
       movePulses(now);
       if (!flying && locked) rest();
       formation(sx-fromX, sy-fromY, dt, boosting);
-      const busy = flying || !locked || trailing || pulses.size || roll < 1;
+      const busy = flying || (!locked && !grab?.moving) || trailing || pulses.size || roll < 1;
       if (!busy || now-lastSave >= 4000) save();
       if (busy) raf = requestAnimationFrame(tick);
     }
@@ -642,6 +645,7 @@ globalThis.cursorProbe = (() => {
       raf = requestAnimationFrame(tick);
     }
     function release() {
+      endGrab();
       keys.clear();
       scrollRemainderX = scrollRemainderY = 0;
       leftShift = spaceCaptured = firing = false;
@@ -652,17 +656,81 @@ globalThis.cursorProbe = (() => {
     function listen(event, fn) {
       window.addEventListener(event, fn, { capture: true, signal });
     }
-    // Only the latest pointer position matters. Arrow steering takes priority
-    // while held. Leave the system pointer and all native mouse actions alone.
+    function trackCursor(e) {
+      cursorX = clamp(e.clientX, 0, innerWidth-1);
+      cursorY = clamp(e.clientY, 0, innerHeight-1);
+    }
+    function endGrab() {
+      if (!grab) return;
+      const {id, moving} = grab;
+      grab = null;
+      if (moving) {
+        dropClick = id;
+        if (ship.hasPointerCapture(id)) ship.releasePointerCapture(id);
+        mouseUntil = 0;
+        scanned = false;
+        wake();
+      }
+    }
+    function drag(e) {
+      if (!grab.moving) {
+        // Small tremors on a normal click must still reach the website.
+        if (Math.hypot(cursorX-grab.startX, cursorY-grab.startY) < 4) return;
+        grab.moving = true;
+        if (e.type === "pointermove") ship.setPointerCapture(grab.id);
+      }
+      // Preserve the grab offset. Repositioning is not powered flight, so
+      // don't add a trail, flight credit or edge scrolling during a drag.
+      x = sx = inset(cursorX-grab.offsetX, innerWidth, EDGE);
+      y = sy = inset(cursorY-grab.offsetY, innerHeight, EDGE);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      wake();
+    }
+    listen("pointerdown", e => {
+      if (e.pointerType !== "mouse") return;
+      dropClick = null;
+      if (!arrowsOnly) { manual(); wake(); return; }
+      if (document.pointerLockElement) return;
+      trackCursor(e);
+      scanned = false;
+      wake();
+      if (e.button !== 0 || keys.size || e.altKey || e.ctrlKey || e.metaKey ||
+          Math.hypot(cursorX-sx,cursorY-sy) > 26) return;
+      grab = {id:e.pointerId, startX:cursorX, startY:cursorY,
+        offsetX:cursorX-sx, offsetY:cursorY-sy, moving:false};
+    });
+    for (const type of ["dragstart","selectstart"]) {
+      listen(type, e => { if (grab) e.preventDefault(); });
+    }
     listen("pointermove", e => {
-      if (arrowsOnly || e.pointerType !== "mouse" || keys.size || document.pointerLockElement) return;
-      if (!trip && e.clientX === x && e.clientY === y) return;
-      manual();
-      x = clamp(e.clientX, 0, innerWidth-1);
-      y = clamp(e.clientY, 0, innerHeight-1);
+      if (e.pointerType !== "mouse" || document.pointerLockElement) return;
+      trackCursor(e);
+      if (arrowsOnly) {
+        if (grab?.id === e.pointerId) {
+          if (e.buttons & 1) drag(e);
+          else endGrab();
+        }
+      } else {
+        if (keys.size || (!trip && cursorX === x && cursorY === y)) return;
+        manual();
+        x = cursorX;
+        y = cursorY;
+      }
       mouseUntil = performance.now() + MOUSE_REST_MS;
       scanned = false;
       wake();
+    });
+    listen("pointerup", e => {
+      if (!arrowsOnly) { wake(); return; }
+      if (e.pointerId !== grab?.id) return;
+      trackCursor(e);
+      drag(e);
+      endGrab();
+    });
+    listen("pointercancel", e => { if (e.pointerId === grab?.id) endGrab(); });
+    listen("lostpointercapture", e => {
+      if (e.pointerId === grab?.id && e.composedPath()[0] === ship) endGrab();
     });
     listen("keydown", e => {
       if (trip && arrows.includes(e.key) && !editing(e)) {
@@ -697,8 +765,8 @@ globalThis.cursorProbe = (() => {
       if (!arrows.includes(e.key)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (e.repeat || keys.has(e.key)) return;
-      mouseUntil = 0;
+      if (grab || e.repeat || keys.has(e.key)) return;
+      if (!arrowsOnly) mouseUntil = 0;
       if (!keys.size) heldSince = performance.now();
       keys.add(e.key);
       if (!arrowsOnly || keys.size === 1) steer(4);
@@ -724,9 +792,13 @@ globalThis.cursorProbe = (() => {
     });
     listen("blur", e => { if (e.target === window) release(); });
     listen("focusin", e => { if (editing(e)) release(); });
-    listen("pointerdown", () => { if (!arrowsOnly) { manual(); wake(); } });
-    listen("pointerup", () => { if (!arrowsOnly) wake(); });
     listen("click", e => {
+      if (dropClick !== null && e.pointerId === dropClick && e.detail) {
+        dropClick = null;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       // Keep the original page click intact. Only respond on empty ground
       // when Probe is already parked, never while tracking or on controls.
       if (arrowsOnly || asset.id !== "probe" || trip || keys.size || e.button || !e.detail ||
@@ -744,10 +816,15 @@ globalThis.cursorProbe = (() => {
       wake();
     });
     listen("visibilitychange", () => { manual(); save(); last = performance.now(); release(); });
-    listen("resize", () => { manual(); steer(0); scanned = false; wake(); });
+    listen("resize", () => {
+      cursorX = clamp(cursorX, 0, innerWidth-1);
+      cursorY = clamp(cursorY, 0, innerHeight-1);
+      manual(); steer(0); scanned = false; wake();
+    });
     listen("scroll", () => { manual(); scanned = false; wake(); });
     listen("pagehide", stop);
     signal.addEventListener("abort", () => {
+      endGrab();
       save();
       clearTimeout(medalTimer);
       clearTimeout(petTimer);

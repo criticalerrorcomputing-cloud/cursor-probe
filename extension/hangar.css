@@ -61,8 +61,8 @@ h1 { margin:0; font-size:20px; line-height:26px; letter-spacing:-.02em }
   color:#c0b6d8; background:transparent }
 .steering button:hover { background:#262039 }
 .steering button[aria-pressed=true] { background:#433363; color:#fff }
-.modes label:has(input:disabled) { color:#928ba5; cursor:default }
-.modes input:disabled { cursor:default }
+#wander[hidden] { display:none }
+#drag-hint { color:#a3dff9; font-size:12px }
 output { text-align:right; color:#8be4ff; font:600 13px Consolas,monospace }
 .modes { grid-column:1/-1; display:flex; justify-content:space-between }
 .modes label { display:flex; align-items:center; gap:7px; cursor:pointer }
