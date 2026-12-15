@@ -2,7 +2,23 @@
 // context, external modules, network requests or ongoing idle render loop.
 globalThis.createShip = async function createShip(canvas, asset) {
   const bytes = encoded => Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-  const raw = bytes(asset.mesh);
+  let raw = bytes(asset.mesh);
+  if (asset.skin === "christmas") {
+    // Keep the paid pack's fabric and fleece. Its low-detail body folds UV
+    // seams across panels, so draw the common Probe hull under that paint.
+    const hull = globalThis.cursorProbeAsset;
+    const body = bytes(hull.mesh), n = hull.triangles*3;
+    const [trim,,end] = asset.ends;
+    const hat = new Uint16Array(raw.buffer,trim*2,end-trim);
+    const vertexCount = (body.length-2*n)/13;
+    const combined = new Uint8Array(body.length+raw.length-2*trim);
+    combined.set(body.subarray(0,2*n));
+    combined.set(new Uint8Array(hat.map(i => i+vertexCount).buffer),2*n);
+    combined.set(body.subarray(2*n),2*(n+hat.length));
+    combined.set(raw.subarray(2*end),body.length+2*hat.length);
+    raw = combined;
+    asset = { ...asset, triangles:(n+hat.length)/3, ends:asset.ends.map(i => i-trim+n) };
+  }
   const idx = new Uint16Array(raw.buffer, 0, asset.triangles * 3);
   const data = new DataView(raw.buffer, idx.byteLength);
   const count = data.byteLength / 13;
@@ -35,7 +51,8 @@ globalThis.createShip = async function createShip(canvas, asset) {
   const pixels = frame.data;
   const depth = new Float32Array(n*n);
   const [X, Y, Z, light, rim] = Array.from({ length: 5 }, () => new Float32Array(count));
-  const scale = n * .91;
+  const body = asset.id === "probe" ? n*216/280 : n;
+  const scale = body * .91;
   const stride = asset.size*4;
 
   function filtered(s, fx, fy) {
@@ -60,7 +77,8 @@ globalThis.createShip = async function createShip(canvas, asset) {
       const nx = normals[j]*b-side*a, t = normals[j]*a+side*b;
       const ny = up*c-t*d, nz = t*c+up*d;
       light[i] = .74 + .68*Math.max(0, ny*.63-nx*.55+nz*.52) + .28*Math.max(0, nz);
-      rim[i] = Math.pow(1-Math.abs(nz), 3)*.69;
+      const edge = 1-Math.abs(nz);
+      rim[i] = edge*edge*edge*.69;
     }
 
     for (let k = 0; k < idx.length; k += 3) {
@@ -83,7 +101,12 @@ globalThis.createShip = async function createShip(canvas, asset) {
         const ty = w*uv[i*2+1]+u*uv[j*2+1]+v*uv[m*2+1];
         const o = pos*4;
         const l = w*light[i]+u*light[j]+v*light[m], edge = w*rim[i]+u*rim[j]+v*rim[m];
-        if (glow) {
+        if (asset.ends && k >= asset.ends[0]) {
+          const wool = k >= asset.ends[1];
+          pixels[o] = (wool ? 219 : 151)*l + edge*35;
+          pixels[o+1] = (wool ? 211 : 8)*l + edge*23;
+          pixels[o+2] = (wool ? 204 : 25)*l + edge*37;
+        } else if (glow) {
           // Storefront Probe retains its original color and emissive maps.
           const s = (Math.min(asset.size-1,ty|0)*asset.size+Math.min(asset.size-1,tx|0))*4;
           pixels[o] = base[s]*l + glow[s]*1.8 + edge*50;
@@ -104,7 +127,7 @@ globalThis.createShip = async function createShip(canvas, asset) {
     context.putImageData(frame, 0, 0);
     if (asset.id === "probe" && a*c > .22) {
       const x = n/2+scale*.323*b, y = n/2+scale*(.002*c+.323*a*d);
-      const radius = n/12;
+      const radius = body/12;
       const eye = context.createRadialGradient(x, y, 0, x, y, radius);
       eye.addColorStop(0, "#fff7cd");
       eye.addColorStop(.23, "#ffb63c");

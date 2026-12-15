@@ -14,6 +14,14 @@
 <body>
   <main>
     <header><img src="icons/32.png" alt=""> Cursor Probe <span>CEC</span></header>
+    <div class="settings">
+      <label for="speed">Speed</label>
+      <input type="range" min="0.5" max="3" step="0.25" value="1" id="speed">
+      <output for="speed">1×</output>
+      <label class="explore" title="After 10 seconds at rest, wander and chat until you move.">
+        <input type="checkbox" id="explore"> Explore when idle
+      </label>
+    </div>
     <section aria-label="Ship selection">
       <div class="orbit"></div>
       <canvas width="324" height="324" aria-hidden="true"></canvas>
@@ -25,6 +33,14 @@
     <div class="controls">
       <button id="launch" disabled>Launch</button>
       <p id="notice" role="status" hidden></p>
+      <div class="packs"><span id="pack">Christmas Probe · $1</span><button id="skins">Skins ↗</button></div>
+      <div id="import" hidden>
+        <p>Christmas Probe is a one-time $1 USD download. Save your file to reinstall it later.</p>
+        <a href="https://www.criticalerrorcomputing.com/search?type=product&amp;q=Christmas%20Probe" target="_blank" rel="noopener noreferrer">Check availability at CEC ↗</a>
+        <input type="file" id="file" accept=".json" hidden>
+        <button id="choose">Import skin</button>
+        <p id="feedback" role="status">Choose the .cecskin.json file from your order.</p>
+      </div>
       <p>Steer <span>Mouse or <kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd></span></p>
       <p class="boost-key">Boost 2× <span>Arrow + <kbd>Left Shift</kbd></span></p>
       <p class="fire-key">Fire <span>Arrow + <kbd>Space</kbd></span></p>

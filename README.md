@@ -2,11 +2,15 @@
 
 Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Move the mouse or steer the reticle with the arrow keys. When you stop, **Target Locked** appears. Probe keeps flying until he lands directly on the hotspot, facing forward.
 
-![Probe boosting with blue streaks and firing pink pulses in the hangar preview](preview.png)
+![Probe boosting with gold streaks and firing pink pulses in the hangar preview](preview.png)
+
+Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both flight and held-arrow steering. At 1× the ship travels at 210 CSS pixels per second. Short blue trails follow every flight and fade on landing.
+
+With **Explore when idle** enabled, Probe waits ten seconds after landing, drifts to a new spot, cracks a joke, flies on and sings a silent “♪ doo doo doo ♫” in his speech bubble. Move the mouse or steer to take over. Exploration never clicks, fires or scrolls. It starts disabled if the system requests reduced motion.
 
 ### While steering with the arrows
 
-- Hold **Left Shift** for blue streaks and double ship speed, from 210 to 420 CSS pixels per second. The reticle keeps its normal speed.
+- Hold **Left Shift** to double the selected ship speed. The blue streaks turn gold and stretch to twice their length. The reticle keeps its selected speed.
 - Tap **Space** to fire along the ship’s visible heading. Hold it for continuous fire. During a turn, each pulse follows the nose at the moment it leaves the ship. If Probe faces straight out of the screen, the first pulse follows the steering direction.
 - Hold an arrow against the edge of the window to scroll. Two arrows scroll diagonally at a corner. A scrollable panel under the reticle moves first, then the page. Release the arrows to stop scrolling.
 
@@ -33,15 +37,21 @@ Windows users can optionally put both files from [windows](windows/) beside the 
 
 Use the chevrons in the hangar to browse **Probe**, Fighter, Red Leader, Corvette, Frigate, Destroyer, Cruiser, Battlecruiser, Battleship, Dreadnaught and Titan. Select **Launch** or **Switch to** to fly your choice. Red Leader is a red finish on the Fighter hull.
 
-Probe uses the storefront's 1,500-triangle mesh, textures and glowing eye. The other ships use 2,388 to 3,191 triangles each. Only the selected ship loads into the page.
+Both versions of Probe share the 13,388-triangle CEC hull to keep the painted panels and striped antennas aligned. The other ships use 2,388 to 3,191 triangles each.
 
 ![The ship models rendered at hangar and flight sizes](fleet.png)
 
+## Optional skins
+
+All 11 ships are free. The optional **Christmas Probe** pack is a one-time $1 USD download when available through the CEC store. Open **Skins** to check availability. After purchase, save the original `.cecskin.json` from your order email. Open **Skins → Import skin** in the extension and choose that file. It adds Christmas Probe to the ship picker. Keep the file to reinstall on another device.
+
+The extension checks the file's SHA-256 digest before reading its model and textures. The file stays in local extension storage. The standalone HTML preview keeps imports only until you close or refresh it. No payment details enter the extension.
+
 ## How it works
 
-The extension runs only when launched in a tab. Chrome protects its own pages and the Web Store from extension injection. Reloading or leaving the document ends the flight. The ship picker saves your choice locally. There is no analytics code or remote asset loading.
+The extension runs only when launched in a tab. Chrome protects its own pages and the Web Store from extension injection. Reloading or leaving the document ends the flight. Your ship, speed and exploration settings are saved locally. There is no analytics code or remote asset loading.
 
-The model, textures and targeting artwork are packaged with the extension. A small canvas renderer draws the ship when its orientation changes. Movement uses elapsed time independently of pose rendering.
+The free models, textures and targeting artwork are packaged with the extension. A small canvas renderer draws the ship when its orientation changes. Movement uses elapsed time independently of pose rendering.
 
 To work on the extension, clone this repository and load `extension/` unpacked. No build step is needed. After editing, reload the extension in Chrome and refresh your test tab.
 
@@ -61,6 +71,6 @@ The tests check ship switching, mouse and arrow steering, scrolling in nested pa
 
 ## Preparing models
 
-The runtime includes all packed assets. The optional offline converter requires the separate original CEC clean GLB files with embedded textures, or `titan-rigged.glb` for Titan. Install `three@0.183`, `three-mesh-bvh@0.9.15`, `sharp@0.34` and `meshoptimizer@1.0.1`. Run `node tools/pack.cjs <models-directory> fighter` from the repository root to repack Fighter. Probe comes directly from the storefront.
+The optional offline converter requires the separate original CEC clean GLB files with embedded textures, or `titan-rigged.glb` for Titan. Install `three@0.183`, `three-mesh-bvh@0.9.15`, `sharp@0.34` and `meshoptimizer@1.0.1`. Run `node tools/pack.cjs <models-directory> fighter` from the repository root to repack Fighter. Probe uses `node tools/pack-probe.cjs <path-to-probe.glb>` to preserve the original panel boundaries.
 
 The converter welds positions on a copy of the hull and simplifies that copy. Each new triangle gets its own padded texture region. For each sample, the converter finds the nearest point on the original surface and uses that face’s texture coordinates to transfer the original paint. The resulting model and color map load without a network request.

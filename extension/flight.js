@@ -14,10 +14,10 @@ globalThis.cursorProbe = (() => {
   const editing = e => e.composedPath().some(el => el.isContentEditable ||
     el.matches?.('input,textarea,select,[role="textbox"],[role="combobox"],[role="slider"],[role="spinbutton"],[role="listbox"],[role="menu"],[role="grid"]'));
 
-  // Sample actual flight positions so the blue ribbons curve through turns.
-  // The small transparent canvas follows the trail, regardless of page size.
+  // Measure the wake along the actual path so changing cruise speed or
+  // display refresh rate doesn't change its length. Fade it on touchdown.
   function createTrail(canvas) {
-    const lifetime = 340, radius = 170;
+    const length = 116, radius = length*2+18;
     const samples = [];
     canvas.hidden = true;
     const scale = Math.min(devicePixelRatio || 1, 2);
@@ -26,66 +26,78 @@ globalThis.cursorProbe = (() => {
     const ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
     ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-
+    let distance = 0, head, gold = false;
     return (now, x, y, boosting, dx, dy) => {
-      while (samples.length && now-samples[0].time >= lifetime) samples.shift();
-      if (boosting) {
-        const length = Math.hypot(dx, dy);
-        samples.push({ x, y, nx: -dy/length, ny: dx/length, time: now });
+      const travel = Math.hypot(dx,dy);
+      if (head && now-head.time >= 220) {
+        head = null;
+        samples.length = 0;
       }
-      const head = samples.at(-1);
+      if (travel) {
+        gold = boosting;
+        const nx = -dy/travel, ny = dx/travel;
+        if (!head) samples.push({x:x-dx, y:y-dy, nx, ny, distance});
+        distance += travel;
+        head = {x,y,nx,ny,distance,time:now};
+        // Bound the number of segments even on high-refresh displays.
+        if (distance-samples.at(-1).distance >= 3) samples.push(head);
+        while (samples.length > 1 && distance-samples[1].distance > length*2) samples.shift();
+      }
       canvas.hidden = !head;
       if (!head) return false;
       const left = head.x-radius, top = head.y-radius;
       canvas.style.transform = "translate3d(" + left + "px," + top + "px,0)";
       ctx.clearRect(0, 0, radius*2, radius*2);
-      const fade = 1-(now-head.time)/lifetime;
+      const fade = 1-(now-head.time)/220;
       const glow = ctx.createRadialGradient(radius, radius, 0, radius, radius, 34);
-      glow.addColorStop(0, "#c7ffff");
-      glow.addColorStop(.42, "#10acffbb");
-      glow.addColorStop(1, "#194dff00");
+      glow.addColorStop(0, gold ? "#fffbd6" : "#c7ffff");
+      glow.addColorStop(.42, gold ? "#ffb800bb" : "#10acffbb");
+      glow.addColorStop(1, gold ? "#ff760000" : "#194dff00");
       ctx.globalAlpha = fade;
       ctx.fillStyle = glow;
       ctx.fillRect(radius-34, radius-34, 68, 68);
       for (const offset of [-10, 0, 10]) {
-        const life = offset === 0 ? lifetime : lifetime*.77;
-        for (let i = 1; i < samples.length; i++) {
-          const a = samples[i-1], b = samples[i];
-          const energy = 1-(now-b.time)/life;
-          if (energy <= 0 || b.time-a.time > 65) continue;
+        const span = length*(gold ? 2 : 1)*(offset ? .77 : 1);
+        let b = head;
+        for (let i = samples.length-1; i >= 0; i--) {
+          const a = samples[i];
+          if (a === b) continue;
+          const energy = 1-(distance-b.distance)/span;
+          if (energy <= 0) break;
+          const fraction = Math.min(1, energy*span/(b.distance-a.distance));
           ctx.beginPath();
-          ctx.moveTo(a.x-left + offset*a.nx, a.y-top + offset*a.ny);
-          ctx.lineTo(b.x-left + offset*b.nx, b.y-top + offset*b.ny);
-          ctx.globalAlpha = .26*energy;
-          ctx.strokeStyle = "#134bff";
+          ctx.moveTo(b.x-left + offset*b.nx, b.y-top + offset*b.ny);
+          ctx.lineTo(b.x-left + (a.x-b.x)*fraction + offset*a.nx,
+                     b.y-top + (a.y-b.y)*fraction + offset*a.ny);
+          ctx.globalAlpha = .23*energy*fade;
+          ctx.strokeStyle = gold ? "#ff8200" : "#134bff";
           ctx.lineWidth = 14*energy;
           ctx.stroke();
-          ctx.globalAlpha = .92*energy;
-          ctx.strokeStyle = "#009eff";
+          ctx.globalAlpha = .91*energy*fade;
+          ctx.strokeStyle = gold ? "#ffca0b" : "#009eff";
           ctx.lineWidth = 5*energy;
           ctx.stroke();
-          ctx.strokeStyle = "#bafaff";
+          ctx.strokeStyle = gold ? "#fff8ad" : "#bafaff";
           ctx.lineWidth = (offset ? 1.5 : 2.5)*energy;
           ctx.stroke();
+          b = a;
         }
       }
       return true;
     };
   }
-
   let session;
   function stop() {
     session?.abort();
     session = null;
   }
 
-  async function start(asset) {
+  async function start(asset, options = {}) {
     stop();
     const controller = new AbortController();
     const { signal } = controller;
     session = controller;
-    session.ship = asset.id;
+    session.ship = asset.skin || asset.id;
     const host = document.createElement("div");
     host.setAttribute("aria-hidden", "true");
     host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;overflow:hidden!important";
@@ -101,6 +113,14 @@ globalThis.cursorProbe = (() => {
         border-radius:50%; background:white; box-shadow:0 0 4px 2px #ff5cae }
       .aim { width:32px; height:32px; margin:-16px; background:url("${cecReticles[0]}") }
       .aim.locked { background-image:url("${cecReticles[1]}") }
+      .bubble { box-sizing:border-box; width:max-content; max-width:min(260px,95vw);
+        padding:7px 12px; background:#120e24f7; border:1px solid #a890f7; border-radius:11px;
+        color:#fff4ff; box-shadow:0 3px 12px #06042040; text-align:center;
+        font:600 13px/18px "Segoe UI",sans-serif; transform:translate(-50%,-50%) }
+      .bubble::after { content:""; position:absolute; bottom:-5px; left:calc(50% - 5px);
+        width:8px; height:8px; background:#120e24; border:solid #a890f7; border-width:0 1px 1px 0;
+        transform:rotate(45deg) }
+      .bubble.song { color:#92eeff; letter-spacing:.04em }
       .label { box-sizing:border-box; width:122px; height:22px; margin:-11px -61px;
         color:#ff70b6; background:#100c1af2; border:1px solid #ff3398ad; border-radius:3px;
         box-shadow:0 2px 6px #09061b55; text-align:center; white-space:nowrap;
@@ -125,11 +145,21 @@ globalThis.cursorProbe = (() => {
     const ship = element("canvas", "ship");
     const aim = element("div", "aim");
     const label = element("div", "label");
+    const bubble = element("div", "bubble");
+    bubble.hidden = true;
     label.textContent = "Target Locked";
     ship.width = ship.height = 216;
+    // Both Probe antenna tips need room when banked into a turn.
+    if (asset.id === "probe") {
+      ship.width = ship.height = 280;
+      ship.style.cssText = "width:104px;height:104px;margin:-52px";
+    }
+    const storage = globalThis.chrome?.storage;
+    let speed = 1, explore = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     let draw;
     try {
       draw = await createShip(ship, asset);
+      if (storage) options = await storage.local.get({ speed, explore });
     } catch (error) {
       if (!signal.aborted) stop();
       throw error;
@@ -144,6 +174,91 @@ globalThis.cursorProbe = (() => {
     let yaw = .6, tilt = -.2, bank = 0;
     let last = performance.now(), heldSince = last, raf = 0;
     let painted = null, nextPaint = 0, cost = 0, rate = 60, scanned = false;
+
+    // Exploration has its own destination. It never moves the hotspot,
+    // hit-tests the page, holds steering keys or initiates a scroll.
+    const jokes = [
+      "I found the end of the page. Almost.",
+      "That pixel was here a minute ago.",
+      "My other ship is a Dreadnaught.",
+      "No signs of intelligent cookies.",
+      "I put the space in whitespace.",
+      "All systems nominal. Except my map."
+    ];
+    let line = Math.floor(Math.random()*jokes.length);
+    let trip = null, timer = 0;
+    function later(delay, action) {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = 0;
+        if (signal.aborted || !host.isConnected) return stop();
+        if (!document.hidden && explore) action();
+      }, delay);
+    }
+    function wander(song = false) {
+      const angle = Math.random()*Math.PI*2;
+      const length = 190 + Math.random()*160;
+      const dest = (pos, delta, size, pad) => {
+        const next = inset(pos+delta, size, pad);
+        return Math.abs(next-pos) < Math.abs(delta)*.5 ? inset(pos-delta, size, pad) : next;
+      };
+      trip = { x:dest(sx, Math.cos(angle)*length, innerWidth, 130),
+               y:dest(sy, Math.sin(angle)*length, innerHeight, 105), song };
+      bubble.hidden = true;
+      wake();
+    }
+    function say(text) {
+      bubble.textContent = text;
+      bubble.hidden = false;
+      bubble.classList.toggle("song", trip.song);
+      bubble.style.left = inset(sx, innerWidth, 132)+"px";
+      bubble.style.top = Math.max(30, sy-70)+"px";
+    }
+    function sing(beat = 1) {
+      say("♪ " + "doo ".repeat(beat) + (beat === 3 ? "♫" : ""));
+      if (beat < 3) later(430, () => sing(beat+1));
+      else later(2100, () => {
+        bubble.hidden = true;
+        later(9000, wander);
+      });
+    }
+    function rest() {
+      if (timer || !explore || document.hidden) return;
+      if (!trip) later(10000, wander);
+      else if (trip.song) sing();
+      else {
+        say(jokes[line++ % jokes.length]);
+        later(3100, () => wander(true));
+      }
+    }
+    function manual() {
+      clearTimeout(timer);
+      timer = 0;
+      if (!trip) return;
+      trip = null;
+      bubble.hidden = true;
+      scanned = false;
+      wake();
+    }
+    controller.configure = prefs => {
+      if (Number.isFinite(prefs.speed)) speed = clamp(prefs.speed, .5, 3);
+      if (typeof prefs.explore === "boolean" && prefs.explore !== explore) {
+        explore = prefs.explore;
+        manual();
+        wake();
+      }
+    };
+    if (Number.isFinite(options.speed)) speed = clamp(options.speed, .5, 3);
+    if (typeof options.explore === "boolean") explore = options.explore;
+    if (storage) {
+      const changed = (updates, area) => {
+        if (area === "local") controller.configure({
+          speed:updates.speed?.newValue, explore:updates.explore?.newValue
+        });
+      };
+      storage.onChanged.addListener(changed);
+      signal.addEventListener("abort", () => storage.onChanged.removeListener(changed));
+    }
 
     function place(node, px, py) {
       node.style.transform = "translate3d(" + px + "px," + py + "px,0)";
@@ -258,15 +373,16 @@ globalThis.cursorProbe = (() => {
       // A tap is a fine nudge. Holding a direction uses elapsed time, never OS repeat.
       if (keys.size) {
         const held = Math.max(0, now-Math.max(last, heldSince+85))/1000;
-        steer(AIM_SPEED*held, held);
+        steer(AIM_SPEED*speed*held, held);
       }
       last = now;
       const locked = keys.size === 0 && now >= mouseUntil;
       aim.classList.toggle("locked", locked);
-      label.hidden = !locked;
+      aim.hidden = !!trip;
+      label.hidden = !locked || !!trip;
       place(aim, x, y);
       place(label, inset(x, innerWidth, 65), y < 68 ? y+52 : y-52);
-      if (!locked) {
+      if (!locked || trip) {
         bracket.hidden = true;
         scanned = false;
       } else if (!scanned) {
@@ -275,19 +391,21 @@ globalThis.cursorProbe = (() => {
       }
 
       // The canvas and reticle share one center, even at a viewport edge.
-      const dx = x-sx, dy = y-sy, distance = Math.hypot(dx, dy);
+      const tx = trip?.x ?? x, ty = trip?.y ?? y;
+      const dx = tx-sx, dy = ty-sy, distance = Math.hypot(dx, dy);
       const boosting = leftShift && keys.size > 0 && direction().some(Boolean);
-      const step = SHIP_SPEED*dt*(boosting ? BOOST : 1);
+      const step = SHIP_SPEED*speed*dt*(trip ? .36 : boosting ? BOOST : 1);
       const flying = distance > step;
+      const fromX = sx, fromY = sy;
       if (flying) {
         sx += dx*step/distance;
         sy += dy*step/distance;
       } else {
-        sx = x;
-        sy = y;
+        sx = tx;
+        sy = ty;
       }
       place(ship, sx, sy);
-      const trailing = showTrail(now, sx, sy, boosting && distance > 0 && step > 0, dx, dy);
+      const trailing = showTrail(now, sx, sy, boosting, sx-fromX, sy-fromY);
 
       // Turn into the flight path and level out before touching down.
       const cruise = clamp((distance-step)/54, 0, 1);
@@ -321,6 +439,7 @@ globalThis.cursorProbe = (() => {
         nextPaint = (!flying || now-nextPaint >= interval ? now : nextPaint) + interval;
       }
       movePulses(now);
+      if (!flying && locked) rest();
       if (flying || !locked || trailing || pulses.size) raf = requestAnimationFrame(tick);
     }
 
@@ -344,7 +463,8 @@ globalThis.cursorProbe = (() => {
     // while held. Leave the system pointer and all native mouse actions alone.
     listen("pointermove", e => {
       if (e.pointerType !== "mouse" || keys.size || document.pointerLockElement) return;
-      if (e.clientX === x && e.clientY === y) return;
+      if (!trip && e.clientX === x && e.clientY === y) return;
+      manual();
       x = clamp(e.clientX, 0, innerWidth-1);
       y = clamp(e.clientY, 0, innerHeight-1);
       mouseUntil = performance.now() + MOUSE_REST_MS;
@@ -352,6 +472,11 @@ globalThis.cursorProbe = (() => {
       wake();
     });
     listen("keydown", e => {
+      if (trip && arrows.includes(e.key) && !editing(e)) {
+        x = sx;
+        y = sy;
+      }
+      manual();
       if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey) return;
       if (e.key === "Escape") {
         e.preventDefault();
@@ -388,6 +513,7 @@ globalThis.cursorProbe = (() => {
       wake();
     });
     listen("keyup", e => {
+      wake();
       if (e.code === "ShiftLeft") {
         leftShift = false;
         return;
@@ -402,20 +528,22 @@ globalThis.cursorProbe = (() => {
       } else return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      wake();
     });
     listen("blur", e => { if (e.target === window) release(); });
     listen("focusin", e => { if (editing(e)) release(); });
-    listen("visibilitychange", () => { last = performance.now(); release(); });
-    listen("resize", () => { steer(0); scanned = false; wake(); });
-    listen("scroll", () => { scanned = false; wake(); });
+    listen("pointerdown", () => { manual(); wake(); });
+    listen("pointerup", wake);
+    listen("visibilitychange", () => { manual(); last = performance.now(); release(); });
+    listen("resize", () => { manual(); steer(0); scanned = false; wake(); });
+    listen("scroll", () => { manual(); scanned = false; wake(); });
     listen("pagehide", stop);
     signal.addEventListener("abort", () => {
+      clearTimeout(timer);
       cancelAnimationFrame(raf);
       host.remove();
     });
     tick();
-    return asset.id;
+    return controller.ship;
   }
-  return { start, stop, active: () => session?.ship || null };
+  return { start, stop, active: () => session?.ship || null, configure: prefs => session?.configure?.(prefs) };
 })();

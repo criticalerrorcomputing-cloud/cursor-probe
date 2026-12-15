@@ -178,11 +178,52 @@ test("unpacked extension on a local page", async t => {
   }
   assert.equal(await invoke("toggle"), null);
   assert.equal(await ship.count(), 0);
+  const settings = await context.newPage();
+  await settings.goto(new URL("hangar.html?skins=1", worker.url()).href);
+  await settings.waitForSelector("#launch:enabled");
+  await settings.locator("#speed").fill("1.75");
+  await settings.uncheck("#explore");
+  await settings.reload();
+  await settings.waitForSelector("#launch:enabled");
+  assert.equal(await settings.inputValue("#speed"), "1.75");
+  assert.equal(await settings.isChecked("#explore"), false);
+  await settings.setInputFiles("#file", {
+    name:"bad.cecskin.json", mimeType:"application/json", buffer:Buffer.alloc(310229, 65)
+  });
+  await settings.getByText(/Unrecognized skin/).waitFor();
+  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("christmas")).christmas), undefined);
+  if (process.env.CEC_CHRISTMAS) {
+    await settings.setInputFiles("#file", process.env.CEC_CHRISTMAS);
+    await settings.getByText(/Saved!/).waitFor();
+    await settings.reload();
+    await settings.waitForSelector("#launch:enabled");
+    assert.equal(await settings.textContent("h1"), "Christmas Probe");
+    await settings.click("#launch");
+    await settings.locator(".ship").waitFor();
+    assert.equal(await settings.evaluate(() => cursorProbe.active()), "christmas");
+    assert.equal(await invoke("launch", "christmas"), "christmas");
+    assert.equal(await ship.evaluate(c => c.width), 280);
+    assert.equal(await invoke("toggle"), null);
+    console.log("Verified Christmas file import, persistence, preview and website launch");
+  }
   assert.deepEqual(errors, []);
   console.log("Launched and switched", ids.length, "ships");
 });
 
-test("keyboard boost and fire stay out of mouse control", async t => {
+async function trailColor(trail) {
+  return trail.evaluate(c => {
+    const pixels = c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+    let blue = 0, gold = 0;
+    for (let i=0; i<pixels.length; i+=4) {
+      if (pixels[i+3] <= 60) continue;
+      if (pixels[i+2] > pixels[i]+60) blue++;
+      if (pixels[i] > pixels[i+2]+60 && pixels[i+1] > 110) gold++;
+    }
+    return gold > 100 ? "gold" : blue > 100 ? "blue" : null;
+  });
+}
+
+test("blue flight, with gold boost and fire only under arrow control", async t => {
   const browser = await chromium.launch({ ...browserOptions, headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1300, height: 640 } });
@@ -203,7 +244,8 @@ test("keyboard boost and fire stay out of mouse control", async t => {
   await page.keyboard.press("Space");
   assert.equal(await page.evaluate(() => pageSpaces), 1);
   assert.equal(await shots.count(), 0);
-  assert.equal(await trail.isVisible(), false);
+  await trail.waitFor();
+  assert.equal(await trailColor(trail), "blue");
   await page.waitForTimeout(1500);
   // Shift can be held before steering, or pressed partway through flight.
   await page.keyboard.down("ArrowRight");
@@ -211,14 +253,7 @@ test("keyboard boost and fire stay out of mouse control", async t => {
   await trail.waitFor();
   await shots.nth(1).waitFor();
   await page.waitForTimeout(275);
-  assert(await trail.evaluate(c => {
-    const pixels = c.getContext("2d").getImageData(0,0,c.width,c.height).data;
-    let blue = 0;
-    for (let i=0; i<pixels.length; i+=4) {
-      if (pixels[i+2] > pixels[i]+60 && pixels[i+3] > 60) blue++;
-    }
-    return blue > 100;
-  }));
+  assert.equal(await trailColor(trail), "gold");
   assert.equal(await page.evaluate(() => pageSpaces), 1);
   await page.screenshot({ path: path.join(results, "boost.png") });
   await page.keyboard.down("ArrowUp");
@@ -233,6 +268,8 @@ test("keyboard boost and fire stay out of mouse control", async t => {
   await page.keyboard.up("ArrowUp");
   // Keeping Shift and Space held after steering ends must not keep firing.
   await page.mouse.move(400, 400);
+  await page.waitForTimeout(100);
+  assert.equal(await trailColor(trail), "blue");
   await trail.waitFor({ state:"hidden" });
   await shots.first().waitFor({state:"detached"});
   assert.equal(await shots.count(), 0);
@@ -241,7 +278,7 @@ test("keyboard boost and fire stay out of mouse control", async t => {
   await page.keyboard.down("ArrowLeft");
   await page.keyboard.down("ShiftRight");
   await page.waitForTimeout(160);
-  assert.equal(await trail.isVisible(), false);
+  assert.equal(await trailColor(trail), "blue");
   await page.keyboard.up("ShiftRight");
   await page.keyboard.press("Space");
   assert.equal(await shots.count(), 1);
@@ -286,6 +323,49 @@ test("Chrome New Tab offers a separate flight with the unmodified extension", as
   assert.equal(page.isClosed(), false);
 });
 
+test("idle flight chats, moves again, sings and yields to input", async t => {
+  const browser = await chromium.launch({ ...browserOptions, headless:true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport:{width:1150,height:650} });
+  await page.clock.install({ time:new Date("2026-01-01T00:00:00Z") });
+  await page.goto(pathToFileURL(path.join(source, "hangar.html")).href);
+  await page.waitForSelector("#launch:enabled");
+  await page.clock.pauseAt(new Date("2026-01-01T00:00:05Z"));
+  await page.evaluate(async () => {
+    Math.random = () => .08;
+    document.querySelector("#explore").checked = true;
+    document.querySelector("#explore").dispatchEvent(new Event("change"));
+    await document.querySelector("#launch").onclick();
+  });
+  const pos = () => page.locator(".ship").evaluate(c => new DOMMatrix(c.style.transform).e);
+  await page.clock.runFor(10800);
+  assert.equal(await pos(),575);
+  await page.clock.runFor(1600);
+  assert((await pos()) > 625);
+  assert.equal(await page.locator(".aim").isVisible(),false);
+  assert.equal(await trailColor(page.locator(".boost")), "blue");
+  await page.clock.runFor(2300);
+  const first = await pos();
+  assert(await page.locator(".bubble").isVisible());
+  assert.doesNotMatch(await page.locator(".bubble").textContent(), /doo/);
+  await page.clock.runFor(6650);
+  assert(Math.abs(await pos()-first) > 100);
+  assert.match(await page.locator(".bubble").textContent(), /doo doo doo/);
+  await page.screenshot({ path:path.join(results,"song.png") });
+  await page.mouse.move(680,300);
+  await page.clock.runFor(180);
+  assert.equal(await page.locator(".bubble").isVisible(), false);
+  assert.equal(await page.locator(".label").isVisible(), true);
+  await page.evaluate(() => cursorProbe.configure({speed:2,explore:false}));
+  const start = await pos();
+  await page.mouse.move(50,300);
+  await page.clock.runFor(500);
+  assert(Math.abs(start-await pos()-210)<14);
+  await page.clock.runFor(14000);
+  assert.equal(await pos(),50);
+  assert.equal(await page.evaluate(() => scrollY),0);
+});
+
 test("standalone preview, frame timing and idle stop", async t => {
   const browser = await chromium.launch({ ...browserOptions, headless: true });
   t.after(() => browser.close());
@@ -319,6 +399,14 @@ test("standalone preview, frame timing and idle stop", async t => {
       await cursorProbe.start(cursorProbeAsset);
       const c = [...document.querySelectorAll("div")].find(el => el.shadowRoot).shadowRoot.querySelector(".ship");
       const pos = () => { const m = new DOMMatrix(c.style.transform); return [m.e,m.f]; };
+      const span = () => {
+        const trail = c.getRootNode().querySelector(".boost");
+        const row = trail.getContext("2d").getImageData(0,trail.height/2,trail.width/2,1).data;
+        for (let i = 0; i < row.length; i += 4) {
+          if (row[i+3]) return (trail.width/2-i/4)*parseFloat(trail.style.width)/trail.width;
+        }
+        return 0;
+      };
       let [x,y] = pos(), distance = 0;
       for(let i = 1; i <= 3*hz; i++) {
         now = i*1000/hz;
@@ -344,9 +432,11 @@ test("standalone preview, frame timing and idle stop", async t => {
       key("keydown", "ShiftLeft");
       advance(.5);
       const boosted = pos()[0];
+      const gold = span();
       key("keyup", "ShiftLeft");
       advance(.5);
       const resumed = pos()[0];
+      const blue = span();
       key("keyup", "ArrowRight");
       // Steer up while still facing right. The new bolt must follow the
       // last visible pose, even when the next arrow points elsewhere.
@@ -367,7 +457,7 @@ test("standalone preview, frame timing and idle stop", async t => {
       delete performance.now;
       window.requestAnimationFrame = frame;
       globalThis.createShip = original;
-      return { hz, distance, ...idle, boostTravel: boosted-normal, resumedTravel: resumed-boosted, stopped, angle, expected };
+      return { hz, distance, ...idle, boostTravel: boosted-normal, resumedTravel: resumed-boosted, stopped, angle, expected, gold, blue };
     }, hz);
     console.log(report);
     assert(Math.abs(report.distance-105) < .02);
@@ -375,6 +465,7 @@ test("standalone preview, frame timing and idle stop", async t => {
     assert(report.draws < 80);
     assert(Math.abs(report.boostTravel-210) < .02);
     assert(Math.abs(report.resumedTravel-105) < .02);
+    assert(Math.abs(report.blue-116) < 6 && Math.abs(report.gold-232) < 7);
     assert.equal(report.stopped, 0);
     assert(Math.abs(report.angle-report.expected) < .0001);
     assert(report.angle > -1.45 && report.angle < -.01);
