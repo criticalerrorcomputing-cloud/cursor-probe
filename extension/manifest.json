@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Cursor Probe",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Fly your 3D CEC ship with the mouse or arrow keys. Hold an arrow to boost with Left Shift and fire with Space.",
   "permissions": ["activeTab", "scripting", "storage"],
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },

@@ -1,6 +1,6 @@
 // Small software rasterizer based on CEC's storefront Probe. No page WebGL
 // context, external modules, network requests or ongoing idle render loop.
-globalThis.createShip = async function createShip(canvas, asset) {
+globalThis.createShip = async function createShip(canvas, asset, ports = []) {
   const bytes = encoded => Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
   let raw = bytes(asset.mesh);
   if (asset.skin === "christmas") {
@@ -22,7 +22,11 @@ globalThis.createShip = async function createShip(canvas, asset) {
   const idx = new Uint16Array(raw.buffer, 0, asset.triangles * 3);
   const data = new DataView(raw.buffer, idx.byteLength);
   const count = data.byteLength / 13;
-  const points = new Float32Array(count * 3);
+  // Project engine centers as extra unindexed vertices. This gives the
+  // wake exactly the same rotation and scale as the last rasterized hull.
+  const vertices = count + ports.length;
+  const points = new Float32Array(vertices * 3);
+  ports.forEach(({point}, i) => points.set(point, (count+i)*3));
   const normals = new Float32Array(count * 3);
   const uv = new Float32Array(count * 2);
   for (let i = 0; i < count; i++) {
@@ -50,7 +54,7 @@ globalThis.createShip = async function createShip(canvas, asset) {
   const frame = context.createImageData(n, n);
   const pixels = frame.data;
   const depth = new Float32Array(n*n);
-  const [X, Y, Z, light, rim] = Array.from({ length: 5 }, () => new Float32Array(count));
+  const [X, Y, Z, light, rim] = Array.from({ length: 5 }, () => new Float32Array(vertices));
   const body = asset.id === "probe" ? n*216/280 : n;
   const scale = body * .91;
   const stride = asset.size*4;
@@ -66,12 +70,18 @@ globalThis.createShip = async function createShip(canvas, asset) {
     const a = Math.cos(yaw), b = Math.sin(yaw), c = Math.cos(tilt), d = Math.sin(tilt);
     pixels.fill(0);
     depth.fill(-2);
-    for (let i = 0, j = 0; i < count; i++, j += 3) {
+    for (let i = 0, j = 0; i < vertices; i++, j += 3) {
       const x = points[j], u = points[j+1], v = points[j+2];
       const y = u*cr-v*sr, z = v*cr+u*sr, p = x*a+z*b;
       X[i] = n/2 + scale*(x*b-z*a);
       Y[i] = n/2 - scale*(y*c-p*d);
       Z[i] = p*c+y*d;
+      if (i >= count) {
+        const port = ports[i-count];
+        port.x = (X[i]-n/2)/scale;
+        port.y = (Y[i]-n/2)/scale;
+        continue;
+      }
       const up = normals[j+1]*cr-normals[j+2]*sr;
       const side = normals[j+2]*cr+normals[j+1]*sr;
       const nx = normals[j]*b-side*a, t = normals[j]*a+side*b;

@@ -5,6 +5,8 @@ globalThis.cursorProbe = (() => {
   const PULSE_SPEED = 1100;
   const PULSE_INTERVAL = 165;
   const AIM_SPEED = 480;
+  const NUDGE = 4;
+  const TURN_RATE = Math.PI*5; // a right angle in 100 ms
   const EDGE = 10;
   const SCROLL_SPEED = 480;
   const MOUSE_REST_MS = 140;
@@ -14,10 +16,76 @@ globalThis.cursorProbe = (() => {
   const editing = e => e.composedPath().some(el => el.isContentEditable ||
     el.matches?.('input,textarea,select,[role="textbox"],[role="combobox"],[role="slider"],[role="spinbutton"],[role="listbox"],[role="menu"],[role="grid"]'));
 
+  // Chrome reports "auto" over both empty space and selectable text. Only
+  // yield to an I-beam inside a glyph run, not the entire paragraph box.
+  function textAt(el, x, y) {
+    if (el.isContentEditable) return true;
+    if (!el.firstChild || getComputedStyle(el).userSelect === "none") return false;
+    const hit = document.caretPositionFromPoint?.(x, y);
+    const node = hit?.offsetNode;
+    if (node?.nodeType !== Node.TEXT_NODE || !el.contains(node)) return false;
+    const range = document.createRange();
+    range.setStart(node, Math.max(0, hit.offset-1));
+    range.setEnd(node, Math.min(node.length, hit.offset+1));
+    return [...range.getClientRects()].some(r => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+  }
+
+  // Hide only the cursor under the sight. Never cover the page with a
+  // hit-test layer or change which element receives a click or drag.
+  function mouseSight(signal) {
+    let masked;
+    function restore() {
+      if (!masked) return;
+      const {el, value, priority, hadStyle} = masked;
+      if (el.style.cursor === "none" && el.style.getPropertyPriority("cursor") === "important") {
+        // Let Chrome synchronize the lazily serialized attribute first.
+        if (!hadStyle && el.style.length === 1 && el.hasAttribute("style")) el.removeAttribute("style");
+        else el.style.setProperty("cursor", value, priority);
+      }
+      masked = null;
+    }
+    signal.addEventListener("abort", restore);
+    return (el, x, y, atMouse) => {
+      if (masked && (masked.el !== el || el.style.cursor !== "none")) restore();
+      if (!el?.style) return false;
+      const cursor = masked?.cursor ?? getComputedStyle(el).cursor.split(",").at(-1).trim();
+      if (atMouse && (["pointer","grab","grabbing","text","vertical-text"].includes(cursor) ||
+          (cursor === "auto" && (el.closest("a[href],area[href]") || textAt(el,x,y))))) {
+        restore();
+        return true;
+      }
+      if (!masked) {
+        masked = {el, cursor, value:el.style.cursor, priority:el.style.getPropertyPriority("cursor"),
+          hadStyle:el.hasAttribute("style")};
+        el.style.setProperty("cursor", "none", "important");
+      }
+      return false;
+    };
+  }
+
+  // Nozzle centers in the centered mesh coordinates (forward, up, side).
+  // Each row describes a symmetrical pair, or a single centerline port.
+  function enginePorts(id) {
+    const fighter = [[-.49,.025,.072],[-.36,-.08,.11]];
+    const layouts = {
+      probe:[[-.324,-.08,.078]],
+      fighter, "red-leader":fighter,
+      corvette:[[-.495,.022,.134],[-.47,-.09,.134]],
+      frigate:[[-.495,.043,.07],[-.49,-.025,.07],[-.49,-.09,.07],[-.405,-.018,0]],
+      destroyer:[[-.49,-.03,0],[-.416,-.067,.126]],
+      cruiser:[[-.488,.025,.07],[-.464,-.038,.07],[-.46,-.012,0]],
+      battlecruiser:[[-.485,.038,.032],[-.47,.025,.11]],
+      battleship:[[-.49,.023,.086],[-.48,-.041,.086],[-.43,-.098,.08]],
+      dreadnaught:[[-.47,.103,.052],[-.46,.06,.064],[-.425,.046,0],[-.48,-.042,.052]],
+      titan:[[-.49,0,.12]]
+    };
+    return layouts[id].flatMap(([x,y,z]) => (z ? [-z,z] : [0]).map(side => ({point:[x,y,side]})));
+  }
+
   // Measure the wake along the actual path so changing cruise speed or
   // display refresh rate doesn't change its length. Fade it on touchdown.
-  function createTrail(canvas) {
-    const length = 116, radius = length*2+18;
+  function createTrail(canvas, ports) {
+    const length = 116, radius = length*2+48;
     const samples = [];
     canvas.hidden = true;
     const scale = Math.min(devicePixelRatio || 1, 2);
@@ -26,22 +94,26 @@ globalThis.cursorProbe = (() => {
     const ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
     ctx.lineCap = "round";
+    const width = Math.min(1, Math.sqrt(2/ports.length));
+    const project = (x,y) => ports.map(p => [x+p.x*80*.91, y+p.y*80*.91]);
     let distance = 0, head, gold = false;
     return (now, x, y, boosting, dx, dy) => {
       const travel = Math.hypot(dx,dy);
-      if (head && now-head.time >= 220) {
+      if (head && (now-head.time >= 220 || Math.hypot(x-dx-head.x,y-dy-head.y) > 1)) {
         head = null;
         samples.length = 0;
       }
       if (travel) {
         gold = boosting;
-        const nx = -dy/travel, ny = dx/travel;
-        if (!head) samples.push({x:x-dx, y:y-dy, nx, ny, distance});
+        if (!head) samples.push({points:project(x-dx,y-dy), distance});
         distance += travel;
-        head = {x,y,nx,ny,distance,time:now};
+        head = {x,y,points:project(x,y),distance,time:now};
         // Bound the number of segments even on high-refresh displays.
         if (distance-samples.at(-1).distance >= 3) samples.push(head);
         while (samples.length > 1 && distance-samples[1].distance > length*2) samples.shift();
+      } else if (head) {
+        // The visible ports keep moving while the ship levels out.
+        head.points = project(x,y);
       }
       canvas.hidden = !head;
       if (!head) return false;
@@ -49,39 +121,44 @@ globalThis.cursorProbe = (() => {
       canvas.style.transform = "translate3d(" + left + "px," + top + "px,0)";
       ctx.clearRect(0, 0, radius*2, radius*2);
       const fade = 1-(now-head.time)/220;
-      const glow = ctx.createRadialGradient(radius, radius, 0, radius, radius, 34);
-      glow.addColorStop(0, gold ? "#fffbd6" : "#c7ffff");
-      glow.addColorStop(.42, gold ? "#ffb800bb" : "#10acffbb");
-      glow.addColorStop(1, gold ? "#ff760000" : "#194dff00");
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = glow;
-      ctx.fillRect(radius-34, radius-34, 68, 68);
-      for (const offset of [-10, 0, 10]) {
-        const span = length*(gold ? 2 : 1)*(offset ? .77 : 1);
-        let b = head;
-        for (let i = samples.length-1; i >= 0; i--) {
-          const a = samples[i];
-          if (a === b) continue;
-          const energy = 1-(distance-b.distance)/span;
-          if (energy <= 0) break;
-          const fraction = Math.min(1, energy*span/(b.distance-a.distance));
-          ctx.beginPath();
-          ctx.moveTo(b.x-left + offset*b.nx, b.y-top + offset*b.ny);
-          ctx.lineTo(b.x-left + (a.x-b.x)*fraction + offset*a.nx,
-                     b.y-top + (a.y-b.y)*fraction + offset*a.ny);
-          ctx.globalAlpha = .23*energy*fade;
-          ctx.strokeStyle = gold ? "#ff8200" : "#134bff";
-          ctx.lineWidth = 14*energy;
-          ctx.stroke();
-          ctx.globalAlpha = .91*energy*fade;
-          ctx.strokeStyle = gold ? "#ffca0b" : "#009eff";
-          ctx.lineWidth = 5*energy;
-          ctx.stroke();
-          ctx.strokeStyle = gold ? "#fff8ad" : "#bafaff";
-          ctx.lineWidth = (offset ? 1.5 : 2.5)*energy;
-          ctx.stroke();
-          b = a;
+      const r = 14*width;
+      for (const [px,py] of head.points) {
+        const u = px-left, v = py-top;
+        const glow = ctx.createRadialGradient(u,v,0,u,v,r);
+        glow.addColorStop(0, gold ? "#fffbd6" : "#c7ffff");
+        glow.addColorStop(.42, gold ? "#ffb800bb" : "#10acffbb");
+        glow.addColorStop(1, gold ? "#ff760000" : "#194dff00");
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = glow;
+        ctx.fillRect(u-r,v-r,2*r,2*r);
+      }
+      // Batch all the nozzles into one path per segment.
+      const span = length*(gold ? 2 : 1);
+      let b = head;
+      for (let i = samples.length-1; i >= 0; i--) {
+        const a = samples[i];
+        if (a === b) continue;
+        const energy = 1-(distance-b.distance)/span;
+        if (energy <= 0) break;
+        const fraction = Math.min(1, energy*span/(b.distance-a.distance));
+        ctx.beginPath();
+        for (let j=0; j<ports.length; j++) {
+          const [u,v] = b.points[j], [ax,ay] = a.points[j];
+          ctx.moveTo(u-left,v-top);
+          ctx.lineTo(u-left+(ax-u)*fraction, v-top+(ay-v)*fraction);
         }
+        ctx.globalAlpha = .23*energy*fade;
+        ctx.strokeStyle = gold ? "#ff8200" : "#134bff";
+        ctx.lineWidth = 12*width*energy;
+        ctx.stroke();
+        ctx.globalAlpha = .91*energy*fade;
+        ctx.strokeStyle = gold ? "#ffca0b" : "#009eff";
+        ctx.lineWidth = 4*width*energy;
+        ctx.stroke();
+        ctx.strokeStyle = gold ? "#fff8ad" : "#bafaff";
+        ctx.lineWidth = 1.8*width*energy;
+        ctx.stroke();
+        b = a;
       }
       return true;
     };
@@ -150,7 +227,8 @@ globalThis.cursorProbe = (() => {
       return node;
     };
     const bracket = element("div", "bracket");
-    const showTrail = createTrail(element("canvas", "boost"));
+    const ports = enginePorts(asset.id);
+    const showTrail = createTrail(element("canvas", "boost"), ports);
     const pulses = new Set();
     const wings = [-1, 1].map(side => {
       const node = element("canvas", "wing");
@@ -177,7 +255,7 @@ globalThis.cursorProbe = (() => {
     let speed = 1, explore = !reduced, wingmen = false;
     let draw;
     try {
-      draw = await createShip(ship, asset);
+      draw = await createShip(ship, asset, ports);
       if (storage) options = await storage.local.get({ speed, explore, wingmen, arrowsOnly:false });
     } catch (error) {
       if (!signal.aborted) stop();
@@ -191,11 +269,17 @@ globalThis.cursorProbe = (() => {
     let x = innerWidth/2, y = innerHeight/2, mouseUntil = 0;
     // x/y steer the ship. In Explore the sight has its own mouse position.
     let cursorX = x, cursorY = y, grab = null, dropClick = null;
+    const sight = mouseSight(signal);
+    let hovered = [...document.querySelectorAll(":hover")].at(-1);
+    let cursorDirty = true, nativeCursor = false, wasAtMouse, wandering;
     let scrollRemainderX = 0, scrollRemainderY = 0;
     let sx = arrowsOnly ? x : Math.max(40, x-235);
     let sy = arrowsOnly ? y : Math.min(innerHeight-40, y+115);
-    let yaw = .6, tilt = -.2, bank = 0;
+    const isProbe = asset.id === "probe";
+    const restYaw = isProbe ? 0 : 1.06, restTilt = isProbe ? 0 : .54;
+    let yaw = restYaw, tilt = restTilt, bank = 0;
     let last = performance.now(), heldSince = last, raf = 0;
+    let bearing = null, pressTravel = 0;
     let painted = null, nextPaint = 0, cost = 0, rate = 60, scanned = false;
     let delta = {}, lastSave = last, medalTimer, inFlight = false;
     function count(key, amount = 1) {
@@ -398,6 +482,7 @@ globalThis.cursorProbe = (() => {
       if (typeof prefs.arrowsOnly === "boolean" && prefs.arrowsOnly !== arrowsOnly) {
         endGrab();
         arrowsOnly = prefs.arrowsOnly;
+        bearing = null;
         // Cancel an idle excursion or pointer chase right where the ship is.
         manual();
         x = sx;
@@ -457,14 +542,14 @@ globalThis.cursorProbe = (() => {
       return [dx/length, dy/length];
     }
 
-    function steer(distance, seconds = 0) {
+    function steer(distance, seconds = 0, travel = null) {
       const [vx, vy] = direction();
       // Exclude desktop scrollbars so the hotspot stays over page content.
       const viewport = document.compatMode === "BackCompat" ? document.body : document.documentElement;
       const width = Math.min(viewport?.clientWidth || innerWidth, innerWidth);
       const height = Math.min(viewport?.clientHeight || innerHeight, innerHeight);
-      x = inset(x + vx*distance, width, EDGE);
-      y = inset(y + vy*distance, height, EDGE);
+      x = inset(x + (travel ? travel[0] : vx)*distance, width, EDGE);
+      y = inset(y + (travel ? travel[1] : vy)*distance, height, EDGE);
       if (!seconds) return;
       const horizontal = vx < 0 ? x <= EDGE : vx > 0 && x >= width-EDGE;
       const vertical = vy < 0 ? y <= EDGE : vy > 0 && y >= height-EDGE;
@@ -475,6 +560,25 @@ globalThis.cursorProbe = (() => {
       scrollRemainderX -= left;
       scrollRemainderY -= top;
       if (left || top) scrollEdge(left, top);
+    }
+
+    // Integrate the curved part of each turn, then the straight remainder.
+    // The arc takes the same time on slow and high-refresh displays.
+    function steerExplore(vx, vy, seconds, velocity) {
+      const goal = Math.atan2(vy, vx);
+      if (bearing === null || reduced) bearing = goal;
+      const diff = Math.atan2(Math.sin(goal-bearing), Math.cos(goal-bearing));
+      const angle = clamp(diff, -TURN_RATE*seconds, TURN_RATE*seconds);
+      const arcTime = Math.abs(angle)/TURN_RATE;
+      const mid = bearing + angle/2;
+      const chord = 2*Math.sin(Math.abs(angle)/2)/TURN_RATE;
+      const straight = seconds-arcTime;
+      steer(velocity, seconds, [
+        Math.cos(mid)*chord + vx*straight,
+        Math.sin(mid)*chord + vy*straight
+      ]);
+      bearing = Math.abs(diff) <= TURN_RATE*seconds ? goal : bearing+angle;
+      pressTravel += velocity*seconds;
     }
 
     function scrollEdge(left, top) {
@@ -548,20 +652,32 @@ globalThis.cursorProbe = (() => {
       const boosting = leftShift && steering;
       const velocity = SHIP_SPEED*speed*(trip ? .36 : boosting ? BOOST : 1);
       // A tap is a fine nudge. Holding a direction uses elapsed time, never OS repeat.
-      if (keys.size) {
-        const delay = arrowsOnly ? 4000/velocity : 85;
-        const held = Math.max(0, now-Math.max(last, heldSince+delay))/1000;
-        steer((arrowsOnly ? velocity : AIM_SPEED*speed)*held, held);
+      if (arrowsOnly) {
+        if (steering) {
+          const held = Math.max(0, now-Math.max(last, heldSince))/1000;
+          steerExplore(vx, vy, held, velocity);
+        } else bearing = null;
+      } else if (keys.size) {
+        const held = Math.max(0, now-Math.max(last, heldSince+85))/1000;
+        steer(AIM_SPEED*speed*held, held);
       }
       last = now;
       const locked = (arrowsOnly || !keys.size) && !grab?.moving && now >= mouseUntil;
       const aimX = arrowsOnly ? cursorX : x, aimY = arrowsOnly ? cursorY : y;
+      const atMouse = aimX === cursorX && aimY === cursorY;
+      if (cursorDirty || atMouse !== wasAtMouse || !!trip !== wandering) {
+        nativeCursor = sight(trip || document.hidden || document.pointerLockElement ? null : hovered,
+          cursorX, cursorY, atMouse);
+        wasAtMouse = atMouse;
+        wandering = !!trip;
+        cursorDirty = false;
+      }
       aim.classList.toggle("locked", locked);
-      aim.hidden = !!trip;
-      label.hidden = !locked || !!trip || petAt !== null;
+      aim.hidden = !!trip || nativeCursor;
+      label.hidden = !locked || aim.hidden || petAt !== null;
       place(aim, aimX, aimY);
       place(label, inset(aimX, innerWidth, 65), aimY < 68 ? aimY+52 : aimY-52);
-      if (!locked || trip) {
+      if (!locked || aim.hidden) {
         bracket.hidden = true;
         scanned = false;
       } else if (!scanned) {
@@ -571,7 +687,8 @@ globalThis.cursorProbe = (() => {
 
       // The ship's heading and edge scrolling stay independent of the mouse.
       const tx = trip?.x ?? x, ty = trip?.y ?? y;
-      const dx = arrowsOnly ? vx : tx-sx, dy = arrowsOnly ? vy : ty-sy;
+      const dx = bearing !== null ? Math.cos(bearing) : tx-sx;
+      const dy = bearing !== null ? Math.sin(bearing) : ty-sy;
       const distance = Math.hypot(dx, dy);
       const step = velocity*dt;
       const flying = arrowsOnly ? steering : distance > step;
@@ -596,21 +713,24 @@ globalThis.cursorProbe = (() => {
         inFlight = false;
         count("landings");
       }
-      const trailing = showTrail(now, sx, sy, boosting, sx-fromX, sy-fromY);
 
       // Turn into the flight path and level out before touching down.
       const cruise = arrowsOnly ? Number(steering) : clamp((distance-step)/54, 0, 1);
       const heading = distance ? dx/distance : 0;
-      const restYaw = asset.id === "probe" ? 0 : 1.06;
-      const restTilt = asset.id === "probe" ? 0 : .32;
       const turn = cruise*Math.asin(.92*heading) + (1-cruise)*restYaw;
       const pitch = cruise*Math.atan2(.92*dy, .392*distance) + (1-cruise)*restTilt;
-      const lean = clamp((turn-yaw)*.37+.17*heading*cruise, -.46, .46);
-      const ease = 1-Math.exp(-dt*16/Math.max(.01, cruise));
+      // Roll the upper hull toward the viewer in both directions of drift.
+      // Keep pitch independent so climbs and dives retain their depth.
+      const lean = clamp((turn-yaw)*.37+(isProbe ? .35 : .57)*heading, -.82, .82);
+      const response = arrowsOnly ? (steering ? 23 : 18) : 16/Math.max(.01, cruise);
+      const ease = 1-Math.exp(-dt*response);
       yaw += (turn-yaw)*ease;
       tilt += (pitch-tilt)*ease;
       bank += (lean*cruise-bank)*ease;
-      if (!flying) {
+      // Stop translating immediately, but let the nose and bank settle.
+      const settling = arrowsOnly && !reduced && !flying && !!painted &&
+        Math.max(Math.abs(yaw-restYaw),Math.abs(tilt-restTilt),Math.abs(bank)) > .004;
+      if (!flying && !settling) {
         yaw = restYaw;
         tilt = restTilt;
         bank = 0;
@@ -620,7 +740,8 @@ globalThis.cursorProbe = (() => {
       const changed = !painted || Math.max(Math.abs(yaw-painted[0]), Math.abs(tilt-painted[1]), Math.abs(bank+spin-painted[2])) > .001;
       // Keep a deadline instead of rounding each interval to the nearest
       // display frame. Slow devices can skip poses without slowing the flight.
-      if (changed && (now+.7 >= nextPaint || (!flying && roll === 1))) {
+      const poseAtRest = !flying && !settling && roll === 1;
+      if (changed && (now+.7 >= nextPaint || poseAtRest)) {
         const startPaint = performance.now();
         draw(yaw, tilt, bank+spin);
         painted = [yaw, tilt, bank+spin];
@@ -629,12 +750,13 @@ globalThis.cursorProbe = (() => {
         else if (cost < 4) rate = 60;
         else if ((rate === 60 && cost > 5) || (rate === 20 && cost < 8)) rate = 30;
         const interval = 1000/rate;
-        nextPaint = ((!flying && roll === 1) || now-nextPaint >= interval ? now : nextPaint) + interval;
+        nextPaint = (poseAtRest || now-nextPaint >= interval ? now : nextPaint) + interval;
       }
+      const trailing = showTrail(now, sx, sy, boosting, sx-fromX, sy-fromY);
       movePulses(now);
       if (!flying && locked) rest();
       formation(sx-fromX, sy-fromY, dt, boosting);
-      const busy = flying || (!locked && !grab?.moving) || trailing || pulses.size || roll < 1;
+      const busy = flying || settling || (!locked && !grab?.moving) || trailing || pulses.size || roll < 1;
       if (!busy || now-lastSave >= 4000) save();
       if (busy) raf = requestAnimationFrame(tick);
     }
@@ -659,7 +781,24 @@ globalThis.cursorProbe = (() => {
     function trackCursor(e) {
       cursorX = clamp(e.clientX, 0, innerWidth-1);
       cursorY = clamp(e.clientY, 0, innerHeight-1);
+      hovered = e.composedPath()[0];
+      if (hovered === ship) hovered = document.elementFromPoint(cursorX, cursorY);
+      cursorDirty = true;
     }
+    listen("pointerover", e => {
+      if (e.pointerType !== "mouse") return;
+      hovered = e.composedPath()[0];
+      cursorDirty = true;
+      scanned = false;
+      wake();
+    });
+    listen("pointerout", e => {
+      if (e.pointerType !== "mouse" || e.relatedTarget) return;
+      hovered = null;
+      cursorDirty = true;
+      wake();
+    });
+    listen("pointerlockchange", () => { cursorDirty = true; wake(); });
     function endGrab() {
       if (!grab) return;
       const {id, moving} = grab;
@@ -767,9 +906,12 @@ globalThis.cursorProbe = (() => {
       e.stopImmediatePropagation();
       if (grab || e.repeat || keys.has(e.key)) return;
       if (!arrowsOnly) mouseUntil = 0;
-      if (!keys.size) heldSince = performance.now();
+      if (!keys.size) {
+        heldSince = performance.now();
+        pressTravel = 0;
+      }
       keys.add(e.key);
-      if (!arrowsOnly || keys.size === 1) steer(4);
+      if (!arrowsOnly) steer(NUDGE);
       scanned = false;
       wake();
     });
@@ -781,7 +923,11 @@ globalThis.cursorProbe = (() => {
       }
       if (e.code === "Space" && spaceCaptured) {
         spaceCaptured = firing = false;
-      } else if (keys.delete(e.key)) {
+      } else if (keys.has(e.key)) {
+        // A tap shorter than one frame still moves four pixels. Don't
+        // front-load that nudge on a hold, which caused a jump and pause.
+        if (arrowsOnly && keys.size === 1 && pressTravel < NUDGE) steer(NUDGE-pressTravel);
+        keys.delete(e.key);
         if (!keys.size) {
           scrollRemainderX = scrollRemainderY = 0;
           firing = false;
@@ -815,13 +961,17 @@ globalThis.cursorProbe = (() => {
       petTimer = setTimeout(() => { petAt = null; bubble.hidden = true; wake(); }, 1650);
       wake();
     });
-    listen("visibilitychange", () => { manual(); save(); last = performance.now(); release(); });
+    listen("visibilitychange", () => {
+      if (document.hidden) sight(null);
+      cursorDirty = true;
+      manual(); save(); last = performance.now(); release();
+    });
     listen("resize", () => {
       cursorX = clamp(cursorX, 0, innerWidth-1);
       cursorY = clamp(cursorY, 0, innerHeight-1);
       manual(); steer(0); scanned = false; wake();
     });
-    listen("scroll", () => { manual(); scanned = false; wake(); });
+    listen("scroll", () => { manual(); cursorDirty = true; scanned = false; wake(); });
     listen("pagehide", stop);
     signal.addEventListener("abort", () => {
       endGrab();

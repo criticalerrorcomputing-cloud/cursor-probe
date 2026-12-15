@@ -686,6 +686,49 @@ test("formation, pet reactions, naps and manual override", async t => {
   assert.equal(await page.locator(".wing,.medal,.ship").count(),0);
 });
 
+test("the sight replaces the pointer and yields to hands and I-beams in both modes", async t => {
+  const browser = await chromium.launch({ ...browserOptions, headless:true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  await page.setContent(`<style>body{margin:0}body>*{display:block;width:260px;height:50px}</style>
+    <main style="cursor:crosshair!important">Surface</main>
+    <a href="#ok" style="cursor:pointer"><span>Hand</span></a>
+    <section style="cursor:text">I-beam</section>
+    <input><div>Plain text</div><aside style="cursor:move"></aside>`);
+  for (const name of ["models/probe","renderer","reticles","flight"]) {
+    await page.addScriptTag({path:path.join(source,name+".js")});
+  }
+  const aim = page.locator(".aim");
+  const check = async (x,y,cursor,visible) => {
+    await page.mouse.move(x,y);
+    await page.waitForFunction(([x,y,cursor]) =>
+      getComputedStyle(document.elementFromPoint(x,y)).cursor === cursor,[x,y,cursor]);
+    await aim.waitFor({state:visible ? "visible" : "hidden"});
+    assert.equal(await aim.count(),1);
+  };
+  for (const mode of [false,true]) {
+    await page.evaluate(arrowsOnly => cursorProbe.start(cursorProbeAsset,{arrowsOnly,explore:false}),mode);
+    await check(30,25,"none",true);
+    await check(10,60,"pointer",false);
+    await page.mouse.click(10,60);
+    assert.equal(await page.evaluate(() => location.hash),"#ok");
+    await check(10,125,"text",false);
+    await check(10,175,"text",false);
+    await check(10,210,"auto",false);
+    await check(230,210,"none",true);
+    await check(10,210,"auto",false);
+    await check(30,275,"none",true);
+    await check(30,25,"none",true);
+    await page.keyboard.press("Escape");
+    assert.equal(await aim.count(),0);
+    assert.deepEqual(await page.evaluate(() => [
+      document.querySelector("main").style.cursor,document.querySelector("main").style.getPropertyPriority("cursor"),
+      document.querySelector("aside").style.cursor, document.body.querySelector("div").hasAttribute("style")
+    ]),["crosshair","important","move",false]);
+  }
+});
+
 test("standalone preview, frame timing and idle stop", async t => {
   const browser = await chromium.launch({ ...browserOptions, headless: true });
   t.after(() => browser.close());
@@ -707,9 +750,10 @@ test("standalone preview, frame timing and idle stop", async t => {
   // Integrate identical flights at different display refresh rates.
   for (const hz of [30, 60, 90, 144]) {
     const report = await page.evaluate(async hz => {
-      let now = 0, queue = [], draws = 0, pose;
+      let now = 0, queue = [], draws = 0, pose, ports;
       const original = createShip;
       globalThis.createShip = async (...args) => {
+        ports = args[2];
         const render = await original(...args);
         return (...angles) => { draws++; pose = angles; render(...angles); };
       };
@@ -721,11 +765,13 @@ test("standalone preview, frame timing and idle stop", async t => {
       const pos = () => { const m = new DOMMatrix(c.style.transform); return [m.e,m.f]; };
       const span = () => {
         const trail = c.getRootNode().querySelector(".boost");
-        const row = trail.getContext("2d").getImageData(0,trail.height/2,trail.width/2,1).data;
-        for (let i = 0; i < row.length; i += 4) {
-          if (row[i+3]) return (trail.width/2-i/4)*parseFloat(trail.style.width)/trail.width;
-        }
-        return 0;
+        // Probe's two nozzles sit below center. Measure from the aftmost
+        // opening across the whole wake, not along the empty centerline.
+        const half = trail.width/2;
+        const strip = trail.getContext("2d").getImageData(0,half-32,half,64).data;
+        let first = half;
+        for (let i=3; i<strip.length; i+=4) if (strip[i]) first = Math.min(first,(i>>2)%half);
+        return (half-first)*parseFloat(trail.style.width)/trail.width + Math.min(...ports.map(p => p.x))*80*.91;
       };
       let [x,y] = pos(), distance = 0;
       for(let i = 1; i <= 3*hz; i++) {
@@ -774,10 +820,30 @@ test("standalone preview, frame timing and idle stop", async t => {
       advance(2);
       const stopped = queue.length;
       cursorProbe.stop();
+      await cursorProbe.start(cursorProbeAsset,{arrowsOnly:true,explore:false});
+      const pilot = [...document.querySelectorAll("div")].find(el => el.shadowRoot).shadowRoot.querySelector(".ship");
+      const point = () => new DOMMatrix(pilot.style.transform);
+      key("keydown","ArrowRight");
+      advance(1/hz);
+      const first = point().e;
+      advance((hz/2-1)/hz);
+      const straight = point().e;
+      key("keyup","ArrowRight");
+      key("keydown","ArrowDown");
+      advance(.5);
+      const corner = point(), flyingTilt = pose[1];
+      key("keyup","ArrowDown");
+      advance(1/hz);
+      const settlingTilt = pose[1];
+      advance(1);
+      const parked = point();
+      const explore = {first,straight,corner:[corner.e,corner.f],parked:[parked.e,parked.f],
+        flyingTilt,settlingTilt,rest:pose[1],pending:queue.length};
+      cursorProbe.stop();
       delete performance.now;
       window.requestAnimationFrame = frame;
       globalThis.createShip = original;
-      return { hz, distance, ...idle, boostTravel: boosted-normal, resumedTravel: resumed-boosted, stopped, angle, expected, gold, blue };
+      return { hz, distance, ...idle, boostTravel: boosted-normal, resumedTravel: resumed-boosted, stopped, angle, expected, gold, blue, explore };
     }, hz);
     console.log(report);
     assert(Math.abs(report.distance-105) < .02);
@@ -789,5 +855,13 @@ test("standalone preview, frame timing and idle stop", async t => {
     assert.equal(report.stopped, 0);
     assert(Math.abs(report.angle-report.expected) < .0001);
     assert(report.angle > -1.45 && report.angle < -.01);
+    const e = report.explore, radius = 210/(5*Math.PI);
+    assert(Math.abs(e.first-550-210/hz) < .02);
+    assert(Math.abs(e.straight-655) < .02);
+    assert(Math.abs(e.corner[0]-655-radius) < .02 && Math.abs(e.corner[1]-394-radius) < .02);
+    assert.deepEqual(e.parked,e.corner);
+    assert(e.settlingTilt > 0 && e.settlingTilt <= e.flyingTilt);
+    assert.equal(e.rest,0);
+    assert.equal(e.pending,0);
   }
 });
