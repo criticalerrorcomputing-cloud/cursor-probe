@@ -13,19 +13,27 @@
 </head>
 <body>
   <main>
-    <header><img src="icons/32.png" alt=""> Cursor Probe <span>CEC</span></header>
+    <header><img src="icons/32.png" alt=""> Cursor Probe
+      <button id="log" aria-controls="journal" aria-expanded="false">★ Flight log</button>
+    </header>
     <div id="hangar">
     <div class="settings">
       <label for="speed">Speed</label>
       <input type="range" min="0.5" max="3" step="0.25" value="1" id="speed">
       <output for="speed">1×</output>
-      <label class="explore" title="After 10 seconds at rest, wander and chat until you move.">
-        <input type="checkbox" id="explore"> Explore when idle
-      </label>
+      <div class="modes">
+        <label title="Wander, chat, sing and nap after you stop moving.">
+          <input type="checkbox" id="explore"> Explore when idle
+        </label>
+        <label title="Fly with two miniature copies of your ship">
+          <input type="checkbox" id="wingmen"> Wingmen
+        </label>
+      </div>
     </div>
     <section aria-label="Ship selection">
       <div class="orbit"></div>
       <canvas width="324" height="324" aria-hidden="true"></canvas>
+      <button id="pet" hidden aria-label="Pet Probe" title="Pet Probe">♡</button>
       <button id="prev" aria-label="Previous ship">‹</button>
       <button id="next" aria-label="Next ship">›</button>
       <div class="meter"></div>
@@ -53,6 +61,19 @@
       <p id="toggle">Launch or dock <span><kbd>Alt</kbd> + <kbd>P</kbd></span></p>
       <footer hidden><small></small><button id="reload" title="Reload the extension from its unpacked folder">Reload extension</button></footer>
     </div>
+    </div>
+    <div id="journal" hidden>
+      <div class="gallery-heading">
+        <button id="return">‹ Hangar</button>
+        <strong id="count"></strong>
+      </div>
+      <div class="counters">
+        <div><b id="miles">0</b>Pixels flown</div>
+        <div><b id="duration">0s</b>Flight time</div>
+        <div><b id="shots">0</b>Pulses</div>
+      </div>
+      <ol id="badges"></ol>
+      <p id="local">Flight totals stay on this device.</p>
     </div>
     <div id="gallery" hidden>
       <div class="gallery-heading">

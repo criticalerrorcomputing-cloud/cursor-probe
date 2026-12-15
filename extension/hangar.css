@@ -10,7 +10,25 @@ body.preview {
 main { width:320px; background:#110f1e; overflow:hidden }
 header { display:flex; align-items:center; gap:9px; padding:9px 17px; font-weight:650; font-size:17px }
 header img { width:26px }
-header span { margin-left:auto; font:bold 12px Consolas,monospace; letter-spacing:.21em; color:#ff72b9 }
+#log { margin-left:auto; font-size:12px; padding:5px 9px; background:#302745; color:#ffe09b; border-radius:7px }
+#log:hover, #log[aria-expanded=true] { background:#504163 }
+#return { color:#cabaff; background:none; padding:4px 0; font-size:13px }
+#return:hover { text-decoration:underline }
+#count { font-size:13px; color:#e8defe }
+.counters { display:grid; grid-template-columns:1.4fr 1fr 1fr; padding:12px 8px;
+  background:linear-gradient(120deg,#322357,#221736); font-size:11px; color:#d4c7f4; text-align:center }
+.counters div + div { border-left:1px solid #ffffff24 }
+.counters b { display:block; color:#fff; font:600 14px/23px Consolas,monospace }
+#badges { list-style:none; padding:0 16px; margin:4px 0 }
+#badges li { position:relative; display:grid; grid-template-columns:28px auto 1fr; align-items:center;
+  padding:7px 0; font-size:13px; border-bottom:1px solid #342b46; column-gap:7px }
+#badges i { grid-row:span 2; background:#241f37; color:#9181b7; border:1px solid #514368; font:16px/26px Arial;
+  border-radius:50%; text-align:center }
+#badges .earned i { color:#ffd878; background:#4a3324; border-color:#a77a34 }
+#badges small { grid-column:2 / 4; color:#bbb2cd; font-size:11px }
+#badges span { color:#b59fdc; text-align:right; font:11px Consolas,monospace }
+#badges .earned span { color:#ffdb91 }
+#local { color:#ada4c0; font-size:11px; text-align:center; margin:8px 0 }
 section {
   position:relative; height:194px; text-align:center; isolation:isolate;
   background:linear-gradient(transparent 72%,#0b0a15 100%),
@@ -38,7 +56,14 @@ h1 { margin:0; font-size:20px; line-height:26px; letter-spacing:-.02em }
   padding:2px 18px 10px; font-size:13px; color:#ded8ef }
 .settings input { margin:0; accent-color:#ff70b7; cursor:pointer }
 output { text-align:right; color:#8be4ff; font:600 13px Consolas,monospace }
-.explore { grid-column:1/-1; display:flex; align-items:center; gap:7px; cursor:pointer }
+.modes { grid-column:1/-1; display:flex; justify-content:space-between }
+.modes label { display:flex; align-items:center; gap:7px; cursor:pointer }
+#pet { top:9px; left:95px; width:130px; height:130px; border-radius:50%; padding:0 6px 0 0;
+  display:flex; align-items:flex-end; justify-content:flex-end; background:none; color:#ff89c7;
+  font:20px/26px "Segoe UI Symbol",sans-serif; border:0 }
+#pet[hidden] { display:none }
+#pet:disabled { opacity:1; color:#ff65ad; text-shadow:0 0 8px #ff47ab }
+#pet:hover { color:#fff; text-shadow:0 0 8px #ff47ab }
 .packs:not([hidden]) { display:flex; align-items:center; gap:4px; padding-block:2px 6px; border-bottom:1px solid #37304c }
 #skins { display:flex; flex:1; gap:8px; align-items:center; background:none; padding:0;
   text-align:left; font-size:13px; font-weight:600 }

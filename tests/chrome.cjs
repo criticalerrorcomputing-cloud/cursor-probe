@@ -72,6 +72,11 @@ test("unpacked extension on a local page", async t => {
   assert(await page.evaluate(() => document.elementFromPoint(550,350).tagName === "BUTTON"));
   await page.waitForTimeout(1400);
   assert.deepEqual(await center(ship), [550,350]);
+  await worker.evaluate(() => chrome.storage.local.set({wingmen:true}));
+  await page.locator(".wing:visible").nth(1).waitFor();
+  assert.equal(await page.locator(".wing:visible").count(), 2);
+  await worker.evaluate(() => chrome.storage.local.set({wingmen:false}));
+  await page.locator(".wing").first().waitFor({state:"hidden"});
   await page.keyboard.down("ArrowRight");
   await label.waitFor({ state: "hidden" });
   await page.waitForTimeout(710);
@@ -187,6 +192,31 @@ test("unpacked extension on a local page", async t => {
   await settings.waitForSelector("#launch:enabled");
   assert.equal(await settings.inputValue("#speed"), "1.75");
   assert.equal(await settings.isChecked("#explore"), false);
+  await settings.check("#wingmen");
+  await settings.click("#prev");
+  await settings.waitForSelector("#launch:enabled");
+  assert.equal(await settings.locator("#pet").isVisible(),false);
+  await settings.click("#next");
+  await settings.waitForSelector("#launch:enabled");
+  await settings.click("#pet");
+  await settings.click("#log");
+  await settings.locator("#badges .earned").filter({hasText:"Good Bot"}).waitFor();
+  assert((await settings.locator("main").boundingBox()).height <= 600);
+  await settings.reload();
+  await settings.waitForSelector("#launch:enabled");
+  assert(await settings.isChecked("#wingmen"));
+  await settings.click("#log");
+  const badges = settings.locator("#badges .earned");
+  assert.match(await badges.allInnerTexts().then(s => s.join(" ")),/First Contact/);
+  assert.match(await badges.allInnerTexts().then(s => s.join(" ")),/Good Bot/);
+  await settings.click("#return");
+  const prior = await worker.evaluate(async () => (await chrome.storage.local.get("totals")).totals);
+  const awards = await settings.evaluate(() => Promise.all([1,2,3].map(() =>
+    flightBook.credit({shots:20, ignored:"example"}))));
+  const after = await worker.evaluate(async () => (await chrome.storage.local.get("totals")).totals);
+  assert.equal(after.shots-prior.shots,60);
+  assert.deepEqual(awards.flat(),["Light Show"]);
+  assert(!Object.hasOwn(after,"ignored"));
   await settings.setInputFiles("#file", {
     name:"bad.cecskin.json", mimeType:"application/json", buffer:Buffer.alloc(310229, 65)
   });
@@ -433,6 +463,60 @@ test("idle flight chats, moves again, sings and yields to input", async t => {
   await page.clock.runFor(14000);
   assert.equal(await pos(),50);
   assert.equal(await page.evaluate(() => scrollY),0);
+});
+
+test("formation, pet reactions, naps and manual override", async t => {
+  const browser = await chromium.launch({ ...browserOptions, headless:true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1150,height:650}});
+  page.setDefaultTimeout(5000);
+  await page.clock.install({ time:new Date("2026-01-01T00:00:00Z") });
+  await page.goto(pathToFileURL(path.join(source,"hangar.html")).href);
+  await page.waitForSelector("#launch:enabled");
+  await page.check("#wingmen");
+  await page.check("#explore");
+  await page.clock.pauseAt(new Date("2026-01-01T00:00:05Z"));
+  await page.evaluate(async () => {
+    Math.random = () => .08;
+    window.clicks = 0;
+    document.body.addEventListener("click",() => window.clicks++);
+    await document.querySelector("#launch").onclick();
+  });
+  const escorts = page.locator(".wing:visible");
+  await page.clock.runFor(2000);
+  assert.equal(await escorts.count(),2);
+  await page.mouse.click(575,325);
+  await page.clock.runFor(200);
+  assert.equal(await page.evaluate(() => clicks),1);
+  assert.equal(await page.locator(".bubble").getAttribute("data-mood"),"happy");
+  await page.clock.runFor(1800);
+  assert.equal(await page.locator(".bubble").isVisible(),false);
+  await page.mouse.move(1080,325);
+  await page.clock.runFor(1400);
+  const [a,b] = await Promise.all([escorts.first().boundingBox(),escorts.last().boundingBox()]);
+  assert(a.x < 825 && b.x < 825 && Math.abs(a.y-b.y) > 65);
+  await page.screenshot({path:path.join(results,"formation.png")});
+  await page.mouse.move(1148,648);
+  await page.clock.runFor(3000);
+  for (const wing of await escorts.all()) {
+    const rect = await wing.boundingBox();
+    assert(rect.x >= 0 && rect.x+rect.width <= 1150 && rect.y >= 0 && rect.y+rect.height <= 650);
+  }
+  await page.evaluate(() => cursorProbe.configure({speed:3}));
+  await page.clock.runFor(52500);
+  assert.equal(await page.locator(".ship.asleep").count(),1);
+  assert.match(await page.locator(".bubble").textContent(),/Zzz/);
+  assert.equal(await page.evaluate(() => flightBook.totals.songs),2);
+  assert.equal(await page.evaluate(() => flightBook.totals.naps),1);
+  await page.screenshot({path:path.join(results,"nap.png")});
+  await page.keyboard.down("ArrowLeft");
+  await page.clock.runFor(200);
+  await page.keyboard.up("ArrowLeft");
+  assert.equal(await page.locator(".asleep").count(),0);
+  assert.equal(await page.locator(".bubble").isVisible(),false);
+  assert.equal(await page.locator(".aim").isVisible(),true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".wing,.medal,.ship").count(),0);
 });
 
 test("standalone preview, frame timing and idle stop", async t => {

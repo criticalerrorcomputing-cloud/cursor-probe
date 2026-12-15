@@ -6,7 +6,14 @@ Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) litt
 
 Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both flight and held-arrow steering. At 1× the ship travels at 210 CSS pixels per second. Short blue trails follow every flight and fade on landing.
 
-With **Explore when idle** enabled, Probe waits ten seconds after landing, drifts to a new spot, cracks a joke, flies on and sings a silent “♪ doo doo doo ♫” in his speech bubble. Move the mouse or steer to take over. Exploration never clicks, fires or scrolls. It starts disabled if the system requests reduced motion.
+### Flying with a companion
+
+- **Pet Probe** by clicking him in the hangar. He’ll roll over and say hello. You can also click him when he’s parked on an empty part of a page. Page clicks still pass through. The roll respects reduced motion.
+- **Explore when idle** gives Probe ten seconds to settle before he wanders. He might inspect a button, joke about a pixel, sing a silent “♪ doo doo doo ♫” or dim his lights for a nap after two songs. Move the mouse or steer to take over. Exploration never clicks, fires or scrolls. It starts disabled if the system requests reduced motion.
+- **Wingmen** adds two miniature copies of your current ship. They turn with you, tuck in at the screen edges and glow gold on boost. This starts off and works with every ship.
+- **Flight log** shows distance, flight time, pulses and eight achievements. Try petting Probe, boosting for five seconds or flying 2,000 pixels in formation. Accumulated progress stays in this Chrome profile. The standalone preview keeps it only until reload.
+
+![Probe and two wingmen flying in formation](formation.png)
 
 ### While steering with the arrows
 
@@ -53,7 +60,7 @@ The extension checks the file's SHA-256 digest before reading its model and text
 
 ## How it works
 
-The extension runs only when launched in a tab. Chrome protects its own pages and the Web Store from extension injection. Reloading or leaving the document ends the flight. Your ship, speed and exploration settings are saved locally. There is no analytics code. Previews are bundled locally. Only **Buy** contacts the CEC store, first checking the public listing without cookies or page information and then opening your cart in a new tab.
+The extension runs only when launched in a tab. Chrome protects its own pages and the Web Store from extension injection. Reloading or leaving the document ends the flight. Your ship, preferences and flight totals are saved locally. For curious remarks Probe checks only whether a spot has a button, link or image. The flight log never records sites, text, links or pointer locations. There is no analytics code. Previews are bundled locally. Only **Buy** contacts the CEC store, first checking the public listing without cookies or page information and then opening your cart in a new tab.
 
 The free models, textures and targeting artwork are packaged with the extension. A small canvas renderer draws the ship when its orientation changes. Movement uses elapsed time independently of pose rendering.
 
@@ -71,7 +78,7 @@ node --test tests/chrome.cjs
 
 To use an existing Chrome for Testing installation, set `CHROME_PATH` to its executable. The tests launch a disposable headless profile. A test-only copy has permission to run on a simulated loopback page so the popup can launch without pressing a browser toolbar button. The distributed extension uses `activeTab`.
 
-The tests check ship switching, mouse and arrow steering, scrolling in nested panels and on the page, boost trails, firing, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check shot alignment during turns, normal and boosted travel distances and zero pending animation frames at rest.
+The tests check wingmen, naps, petting, achievement persistence, cart links, ship switching, mouse and arrow steering, scrolling in nested panels and on the page, boost trails, firing, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check shot alignment during turns, normal and boosted travel distances and zero pending animation frames at rest.
 
 ## Preparing models
 

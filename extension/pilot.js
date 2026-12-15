@@ -35,7 +35,19 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   }
 });
 
-chrome.runtime.onMessage.addListener(({ command, ship, tabId }, sender, reply) => {
+// Serialize increments from simultaneous flights in different tabs.
+let pending = Promise.resolve();
+chrome.runtime.onMessage.addListener(({ command, ship, tabId, delta }, sender, reply) => {
+  if (command === "credit" && sender.id === chrome.runtime.id && delta) {
+    pending = pending.then(async () => {
+      const { totals } = await chrome.storage.local.get({totals:{}});
+      const result = flightBook.merge(totals, delta);
+      await chrome.storage.local.set({totals:result.totals});
+      return result.unlocked;
+    }).catch(() => []);
+    pending.then(reply);
+    return true;
+  }
   if (sender.url !== chrome.runtime.getURL("hangar.html")) return;
   control(tabId, command, ship).then(active => reply({ active }), () => reply({ unavailable: true }));
   return true;

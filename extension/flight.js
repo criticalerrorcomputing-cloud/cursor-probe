@@ -106,6 +106,12 @@ globalThis.cursorProbe = (() => {
     css.replaceSync(`
       * { position:absolute; top:0; left:0; pointer-events:none; user-select:none }
       .ship { width:80px; height:80px; margin:-40px; filter:drop-shadow(0 3px 4px #04001299) }
+      .wing { width:42px; height:42px; margin:-21px; filter:drop-shadow(0 1px 3px #60baffaa) }
+      .wing.gold { filter:drop-shadow(0 1px 4px #ffb327bb) }
+      .ship.asleep, .wing.asleep { filter:brightness(.52) saturate(.6) drop-shadow(0 2px 3px #100a26aa) }
+      .medal { left:auto; top:auto; bottom:16px; right:16px; color:#ffe6a7;
+        border:1px solid #bd9859; border-radius:9px; padding:7px 12px; background:#171222f5;
+        font:600 13px/18px "Segoe UI",sans-serif; box-shadow:0 3px 12px #05021255 }
       .pulse { width:39px; height:5px; margin:-2.5px -39px; transform-origin:right center;
         border-radius:100%; background:linear-gradient(90deg,transparent,#ff197c 35%,#fff7ef 88%);
         filter:drop-shadow(0 0 2px #ff0b87) drop-shadow(0 0 5px #ff0070) }
@@ -121,6 +127,10 @@ globalThis.cursorProbe = (() => {
         width:8px; height:8px; background:#120e24; border:solid #a890f7; border-width:0 1px 1px 0;
         transform:rotate(45deg) }
       .bubble.song { color:#92eeff; letter-spacing:.04em }
+      .bubble[data-mood=happy]:not(.song) { color:#ffb2dc }
+      .bubble[data-mood=curious]:not(.song) { color:#8eecff }
+      .bubble[data-mood=festive]:not(.song) { color:#9cf8c0 }
+      .bubble[data-mood=mischievous]:not(.song) { color:#ffda7c }
       .label { box-sizing:border-box; width:122px; height:22px; margin:-11px -61px;
         color:#ff70b6; background:#100c1af2; border:1px solid #ff3398ad; border-radius:3px;
         box-shadow:0 2px 6px #09061b55; text-align:center; white-space:nowrap;
@@ -142,10 +152,18 @@ globalThis.cursorProbe = (() => {
     const bracket = element("div", "bracket");
     const showTrail = createTrail(element("canvas", "boost"));
     const pulses = new Set();
+    const wings = [-1, 1].map(side => {
+      const node = element("canvas", "wing");
+      node.hidden = true;
+      node.width = node.height = 112;
+      return {node, side, ctx:node.getContext("2d")};
+    });
     const ship = element("canvas", "ship");
     const aim = element("div", "aim");
     const label = element("div", "label");
     const bubble = element("div", "bubble");
+    const medal = element("div", "medal");
+    medal.hidden = true;
     bubble.hidden = true;
     label.textContent = "Target Locked";
     ship.width = ship.height = 216;
@@ -155,11 +173,12 @@ globalThis.cursorProbe = (() => {
       ship.style.cssText = "width:104px;height:104px;margin:-52px";
     }
     const storage = globalThis.chrome?.storage;
-    let speed = 1, explore = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let speed = 1, explore = !reduced, wingmen = false;
     let draw;
     try {
       draw = await createShip(ship, asset);
-      if (storage) options = await storage.local.get({ speed, explore });
+      if (storage) options = await storage.local.get({ speed, explore, wingmen });
     } catch (error) {
       if (!signal.aborted) stop();
       throw error;
@@ -174,18 +193,110 @@ globalThis.cursorProbe = (() => {
     let yaw = .6, tilt = -.2, bank = 0;
     let last = performance.now(), heldSince = last, raf = 0;
     let painted = null, nextPaint = 0, cost = 0, rate = 60, scanned = false;
+    let delta = {}, lastSave = last, medalTimer, inFlight = false;
+    function count(key, amount = 1) {
+      delta[key] = (delta[key] || 0) + amount;
+    }
+    async function save() {
+      if (!Object.keys(delta).length) return;
+      const batch = delta;
+      delta = {};
+      lastSave = performance.now();
+      try {
+        const earned = storage ? await chrome.runtime.sendMessage({command:"credit", delta:batch}) :
+          await flightBook.credit(batch);
+        if (!earned?.length || signal.aborted || document.hidden) return;
+        medal.textContent = "★ " + earned.join(" · ");
+        medal.hidden = false;
+        clearTimeout(medalTimer);
+        medalTimer = setTimeout(() => { medal.hidden = true; }, 2600);
+      } catch {
+        // Reloading an unpacked extension can invalidate the old tab's port.
+      }
+    }
 
-    // Exploration has its own destination. It never moves the hotspot,
-    // hit-tests the page, holds steering keys or initiates a scroll.
-    const jokes = [
-      "I found the end of the page. Almost.",
-      "That pixel was here a minute ago.",
-      "My other ship is a Dreadnaught.",
-      "No signs of intelligent cookies.",
-      "I put the space in whitespace.",
-      "All systems nominal. Except my map."
-    ];
-    let line = Math.floor(Math.random()*jokes.length);
+    // Copy the leader's last raster only on pose changes. A damped heading
+    // lets both escorts bank around turns without two extra 3D renders.
+    let course = Math.atan2(y-sy, x-sx), wingPose;
+    function formation(dx, dy, dt, boosting) {
+      if (!wingmen) return;
+      if (dx || dy) {
+        const change = Math.atan2(dy,dx)-course;
+        course += Math.atan2(Math.sin(change), Math.cos(change))*(1-Math.exp(-dt*10));
+      }
+      const vx = Math.cos(course), vy = Math.sin(course);
+      for (const wing of wings) {
+        const {node, side, ctx} = wing;
+        if (wingPose !== painted) {
+          ctx.clearRect(0,0,node.width,node.height);
+          ctx.drawImage(ship,0,0,node.width,node.height);
+        }
+        const ax = -vx*62 - side*vy*44, ay = -vy*62 + side*vx*44;
+        // Tuck the V toward the middle at the viewport boundary.
+        const edgeX = sx < 85 ? 1 : sx > innerWidth-85 ? -1 : 0;
+        const edgeY = sy < 85 ? 1 : sy > innerHeight-85 ? -1 : 0;
+        let ox = ax, oy = ay;
+        if (edgeX && edgeY) {
+          ox = edgeX*(side < 0 ? 35 : 84);
+          oy = edgeY*(side < 0 ? 84 : 35);
+        } else if (edgeX) {
+          ox = edgeX*58; oy = side*45;
+        } else if (edgeY) {
+          ox = side*45; oy = edgeY*58;
+        }
+        const ease = node.hidden || (!dx && !dy) ? 1 : 1-Math.exp(-dt*14);
+        wing.x = (wing.x || 0)*(1-ease) + ox*ease;
+        wing.y = (wing.y || 0)*(1-ease) + oy*ease;
+        place(node, inset(sx+wing.x, innerWidth, 22), inset(sy+wing.y, innerHeight, 22));
+        node.classList.toggle("gold", boosting);
+        node.classList.toggle("asleep", sleeping);
+        node.hidden = false;
+      }
+      wingPose = painted;
+    }
+
+    // Pick a mood and a short observation. The two halves of each group
+    // can be mixed without reading the site's words, images or links.
+    const chatter = {
+      happy: [
+        ["Nice orbit!", "Perfect landing.", "Engines purring.", "Wings level.", "Found my lucky pixel.", "Smooth sailing.", "No dents!"],
+        ["High five?", "Beep beep!", "Again?", "I love this job.", "Thanks, captain.", "Did you see that?"]
+      ],
+      curious: [
+        ["A little mystery.", "Something glitters.", "A faint signal!", "One odd pixel.", "Uncharted space.", "A tiny speck!", "An echo!"],
+        ["Is it friendly?", "I'm intrigued.", "Worth a closer look.", "Could be snacks.", "I shall investigate.", "Is that a moon?"]
+      ],
+      bored: [
+        ["Still on patrol.", "Nothing to report.", "All quiet.", "Room to spare.", "No aliens yet.", "Nobody's home.", "Another lap done."],
+        ["Tea break?", "Time for a lap.", "I miss asteroids.", "Where's the fun?", "I'll count pixels.", "I'll hum a bit."]
+      ],
+      mischievous: [
+        ["I moved a pixel.", "I hid the moon.", "I beeped twice.", "I stole a byte.", "I raced a comet.", "I skipped a lap.", "I ate a cookie."],
+        ["You saw nothing.", "Totally legal.", "Our little secret.", "Oops.", "Blame the cat.", "Worth it."]
+      ],
+      festive: [
+        ["Sleigh mode on.", "Santa's on comms.", "The bells are back.", "Snow on the radar!", "Reindeer ahead.", "Lights all green."],
+        ["Ho ho whoosh!", "Pass the cocoa.", "Mind the tinsel.", "Deck the hulls!", "Merry flyby!", "Jingle all the way."]
+      ]
+    };
+    const pick = list => list[Math.floor(Math.random()*list.length)];
+    let lastMood = "", sleeping = false, songs = 0, petAt = null, petTimer;
+    function quip() {
+      const seasonal = asset.skin === "christmas" || new Date().getMonth() === 11;
+      const moods = Object.keys(chatter).filter(m => m !== lastMood && (seasonal || m !== "festive"));
+      lastMood = trip.topic ? "curious" : pick(moods);
+      bubble.dataset.mood = lastMood;
+      if (trip.topic === "button") return pick(["A button! I'll resist.", "I bet it goes beep.", "Tempting. Your call, captain."]);
+      if (trip.topic === "a") return pick(["A shortcut through space?", "Where does this portal go?", "You go first."]);
+      if (trip.topic === "img") return pick(["Frame-worthy!", "Do I look good in this light?", "A window to another world."]);
+      if (Math.random() < .03) return pick([
+        "My other ship is a Dreadnaught.",
+        "Psst. The stars are pixels too.",
+        "I found the missing semicolon.",
+        "Houston, we have a purr."
+      ]);
+      return chatter[lastMood].map(pick).join(" ");
+    }
     let trip = null, timer = 0;
     function later(delay, action) {
       clearTimeout(timer);
@@ -204,14 +315,35 @@ globalThis.cursorProbe = (() => {
       };
       trip = { x:dest(sx, Math.cos(angle)*length, innerWidth, 130),
                y:dest(sy, Math.sin(angle)*length, innerHeight, 105), song };
+      if (!song) {
+        // A few point samples once per trip. Only inspect element type.
+        for (let i=0; i<4; i++) {
+          const px = inset(i ? Math.random()*innerWidth : trip.x, innerWidth, 130);
+          const py = inset(i ? Math.random()*innerHeight : trip.y, innerHeight, 105);
+          const d = Math.hypot(px-sx, py-sy);
+          if (d < 120 || d > 410) continue;
+          const topic = document.elementFromPoint(px,py)?.closest("button,a[href],img")?.localName;
+          if (topic) { trip = {x:px,y:py,topic}; break; }
+        }
+      }
       bubble.hidden = true;
       wake();
+    }
+    function nap() {
+      trip = { x:inset(sx < innerWidth/2 ? 90 : innerWidth-90,innerWidth,60),
+        y:inset(innerHeight-75,innerHeight,60), nap:true };
+      wake();
+    }
+    function lightUp() {
+      sleeping = false;
+      ship.classList.remove("asleep");
+      bubble.hidden = true;
     }
     function say(text) {
       bubble.textContent = text;
       bubble.hidden = false;
-      bubble.classList.toggle("song", trip.song);
-      bubble.style.left = inset(sx, innerWidth, 132)+"px";
+      bubble.classList.toggle("song", !!trip?.song);
+      bubble.style.left = inset(sx, innerWidth, bubble.offsetWidth/2 + 6)+"px";
       bubble.style.top = Math.max(30, sy-70)+"px";
     }
     function sing(beat = 1) {
@@ -219,29 +351,52 @@ globalThis.cursorProbe = (() => {
       if (beat < 3) later(430, () => sing(beat+1));
       else later(2100, () => {
         bubble.hidden = true;
-        later(9000, wander);
+        count("songs");
+        save();
+        later(9000, ++songs % 2 ? wander : nap);
       });
     }
     function rest() {
-      if (timer || !explore || document.hidden) return;
+      if (timer || !explore || document.hidden || petAt !== null) return;
       if (!trip) later(10000, wander);
+      else if (trip.nap) {
+        sleeping = true;
+        ship.classList.add("asleep");
+        bubble.dataset.mood = "sleepy";
+        say("Zzz…");
+        count("naps");
+        later(35000, () => { lightUp(); wander(); });
+      }
       else if (trip.song) sing();
       else {
-        say(jokes[line++ % jokes.length]);
+        say(quip());
         later(3100, () => wander(true));
       }
     }
     function manual() {
       clearTimeout(timer);
       timer = 0;
+      if (petAt !== null) {
+        clearTimeout(petTimer);
+        petAt = null;
+        bubble.hidden = true;
+        wake();
+      }
       if (!trip) return;
       trip = null;
-      bubble.hidden = true;
+      songs = 0;
+      lightUp();
       scanned = false;
       wake();
     }
     controller.configure = prefs => {
       if (Number.isFinite(prefs.speed)) speed = clamp(prefs.speed, .5, 3);
+      if (typeof prefs.wingmen === "boolean" && prefs.wingmen !== wingmen) {
+        wingmen = prefs.wingmen;
+        for (const wing of wings) wing.node.hidden = true;
+        wingPose = null;
+        wake();
+      }
       if (typeof prefs.explore === "boolean" && prefs.explore !== explore) {
         explore = prefs.explore;
         manual();
@@ -250,10 +405,11 @@ globalThis.cursorProbe = (() => {
     };
     if (Number.isFinite(options.speed)) speed = clamp(options.speed, .5, 3);
     if (typeof options.explore === "boolean") explore = options.explore;
+    wingmen = options.wingmen === true;
     if (storage) {
       const changed = (updates, area) => {
         if (area === "local") controller.configure({
-          speed:updates.speed?.newValue, explore:updates.explore?.newValue
+          speed:updates.speed?.newValue, explore:updates.explore?.newValue, wingmen:updates.wingmen?.newValue
         });
       };
       storage.onChanged.addListener(changed);
@@ -348,6 +504,7 @@ globalThis.cursorProbe = (() => {
       const node = element("div", "pulse");
       root.insertBefore(node, ship);
       pulses.add({ node, vx, vy, offset, x:sx, y:sy, start:now, angle:Math.atan2(vy, vx) });
+      count("shots");
       nextShot = now + PULSE_INTERVAL;
     }
 
@@ -379,7 +536,7 @@ globalThis.cursorProbe = (() => {
       const locked = keys.size === 0 && now >= mouseUntil;
       aim.classList.toggle("locked", locked);
       aim.hidden = !!trip;
-      label.hidden = !locked || !!trip;
+      label.hidden = !locked || !!trip || petAt !== null;
       place(aim, x, y);
       place(label, inset(x, innerWidth, 65), y < 68 ? y+52 : y-52);
       if (!locked || trip) {
@@ -405,6 +562,18 @@ globalThis.cursorProbe = (() => {
         sy = ty;
       }
       place(ship, sx, sy);
+      const moved = Math.hypot(sx-fromX, sy-fromY);
+      if (moved) {
+        inFlight = true;
+        count("distance", moved);
+        count("seconds", dt*moved/step);
+        if (boosting) count("boost", dt*moved/step);
+        if (wingmen) count("formation", moved);
+      }
+      if (!flying && locked && inFlight) {
+        inFlight = false;
+        count("landings");
+      }
       const trailing = showTrail(now, sx, sy, boosting, sx-fromX, sy-fromY);
 
       // Turn into the flight path and level out before touching down.
@@ -424,23 +593,28 @@ globalThis.cursorProbe = (() => {
         tilt = restTilt;
         bank = 0;
       }
-      const changed = !painted || Math.max(Math.abs(yaw-painted[0]), Math.abs(tilt-painted[1]), Math.abs(bank-painted[2])) > .001;
+      const roll = petAt === null || reduced ? 1 : clamp((now-petAt)/780,0,1);
+      const spin = roll < 1 ? Math.PI*2*roll*roll*(3-2*roll) : 0;
+      const changed = !painted || Math.max(Math.abs(yaw-painted[0]), Math.abs(tilt-painted[1]), Math.abs(bank+spin-painted[2])) > .001;
       // Keep a deadline instead of rounding each interval to the nearest
       // display frame. Slow devices can skip poses without slowing the flight.
-      if (changed && (now+.7 >= nextPaint || !flying)) {
+      if (changed && (now+.7 >= nextPaint || (!flying && roll === 1))) {
         const startPaint = performance.now();
-        draw(yaw, tilt, bank);
-        painted = [yaw, tilt, bank];
+        draw(yaw, tilt, bank+spin);
+        painted = [yaw, tilt, bank+spin];
         cost += .08 * (Math.min(20, performance.now()-startPaint) - cost);
         if (cost > 9) rate = 20;
         else if (cost < 4) rate = 60;
         else if ((rate === 60 && cost > 5) || (rate === 20 && cost < 8)) rate = 30;
         const interval = 1000/rate;
-        nextPaint = (!flying || now-nextPaint >= interval ? now : nextPaint) + interval;
+        nextPaint = ((!flying && roll === 1) || now-nextPaint >= interval ? now : nextPaint) + interval;
       }
       movePulses(now);
       if (!flying && locked) rest();
-      if (flying || !locked || trailing || pulses.size) raf = requestAnimationFrame(tick);
+      formation(sx-fromX, sy-fromY, dt, boosting);
+      const busy = flying || !locked || trailing || pulses.size || roll < 1;
+      if (!busy || now-lastSave >= 4000) save();
+      if (busy) raf = requestAnimationFrame(tick);
     }
 
     function wake() {
@@ -533,11 +707,31 @@ globalThis.cursorProbe = (() => {
     listen("focusin", e => { if (editing(e)) release(); });
     listen("pointerdown", () => { manual(); wake(); });
     listen("pointerup", wake);
-    listen("visibilitychange", () => { manual(); last = performance.now(); release(); });
+    listen("click", e => {
+      // Keep the original page click intact. Only respond on empty ground
+      // when Probe is already parked, never while tracking or on controls.
+      if (asset.id !== "probe" || trip || keys.size || e.button || !e.detail ||
+          e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || editing(e) ||
+          !e.target.matches?.("body,html,main,section,article,div") ||
+          e.target.closest("a,button,label,summary,[role],[tabindex],[onclick]") ||
+          Math.hypot(e.clientX-sx,e.clientY-sy) > 22 || sx !== x || sy !== y ||
+          performance.now() < mouseUntil) return;
+      manual();
+      petAt = performance.now();
+      count("pets");
+      bubble.dataset.mood = "happy";
+      say(pick(["Aww, captain! ♥", "Happy little servos!", "One more spin?", "Beep boop ♥"]));
+      petTimer = setTimeout(() => { petAt = null; bubble.hidden = true; wake(); }, 1650);
+      wake();
+    });
+    listen("visibilitychange", () => { manual(); save(); last = performance.now(); release(); });
     listen("resize", () => { manual(); steer(0); scanned = false; wake(); });
     listen("scroll", () => { manual(); scanned = false; wake(); });
     listen("pagehide", stop);
     signal.addEventListener("abort", () => {
+      save();
+      clearTimeout(medalTimer);
+      clearTimeout(petTimer);
       clearTimeout(timer);
       cancelAnimationFrame(raf);
       host.remove();
