@@ -1,0 +1,201 @@
+// Runs in the extension's isolated world or in the standalone hangar.
+globalThis.cursorProbe = (() => {
+  const SHIP_SPEED = 210; // CSS pixels per second, including diagonals
+  const AIM_SPEED = 480;
+  const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+  const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
+  const inset = (v, size, pad) => size <= pad*2 ? size/2 : clamp(v, pad, size-pad);
+  const editing = e => e.composedPath().some(el => el.isContentEditable ||
+    el.matches?.('input,textarea,select,[role="textbox"],[role="combobox"],[role="slider"],[role="spinbutton"],[role="listbox"],[role="menu"],[role="grid"]'));
+
+  let session;
+  function stop() {
+    session?.abort();
+    session = null;
+  }
+
+  async function start(asset) {
+    stop();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const host = document.createElement("div");
+    host.setAttribute("aria-hidden", "true");
+    host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;overflow:hidden!important";
+    const root = host.attachShadow({ mode: "open" });
+    const css = new CSSStyleSheet();
+    css.replaceSync(`
+      * { position:absolute; top:0; left:0; pointer-events:none; user-select:none }
+      canvas { width:80px; height:80px; margin:-40px; filter:drop-shadow(0 3px 4px #04001299) }
+      .aim { width:32px; height:32px; margin:-16px; background:url("${cecReticles[0]}") }
+      .aim.locked { background-image:url("${cecReticles[1]}") }
+      .label { box-sizing:border-box; width:122px; height:22px; margin:-11px -61px;
+        color:#ff70b6; background:#100c1af2; border:1px solid #ff3398ad; border-radius:3px;
+        box-shadow:0 2px 6px #09061b55; text-align:center; white-space:nowrap;
+        font:600 11px/20px Consolas,monospace; letter-spacing:.12em; text-transform:uppercase }
+      .bracket { box-sizing:border-box; border:2px solid #ff48a6; border-radius:5px;
+        filter:drop-shadow(0 0 2px #260a1c);
+        clip-path:polygon(0 0,12px 0,12px 12px,calc(100% - 12px) 12px,calc(100% - 12px) 0,100% 0,
+          100% 12px,calc(100% - 12px) 12px,calc(100% - 12px) calc(100% - 12px),100% calc(100% - 12px),
+          100% 100%,calc(100% - 12px) 100%,calc(100% - 12px) calc(100% - 12px),12px calc(100% - 12px),
+          12px 100%,0 100%,0 calc(100% - 12px),12px calc(100% - 12px),12px 12px,0 12px) }
+    `);
+    root.adoptedStyleSheets = [css];
+    const element = (tag, name) => {
+      const node = document.createElement(tag);
+      node.className = name;
+      root.append(node);
+      return node;
+    };
+    const bracket = element("div", "bracket");
+    const ship = element("canvas", "ship");
+    const aim = element("div", "aim");
+    const label = element("div", "label");
+    label.textContent = "Target Locked";
+    ship.width = ship.height = 216;
+    const draw = await createShip(ship, asset);
+    if (signal.aborted) return null;
+    document.documentElement.append(host);
+    const keys = new Set();
+    let x = innerWidth/2, y = innerHeight/2, side = -1;
+    let sx = Math.max(40, x-235), sy = Math.min(innerHeight-40, y+115);
+    let yaw = .6, tilt = -.2, bank = 0;
+    let last = performance.now(), heldSince = last, raf = 0;
+    let painted = null, lastPaint = 0, scanned = null;
+
+    function place(node, px, py) {
+      node.style.transform = "translate3d(" + px + "px," + py + "px,0)";
+    }
+
+    // Mark the control under the hotspot without focusing or modifying it.
+    function scan() {
+      bracket.hidden = true;
+      const hit = document.elementFromPoint(x, y)?.closest(
+        'a[href],button,summary,input,select,textarea,[role="link"],[role="button"],[role="tab"]');
+      if (!hit || hit.closest('[inert],:disabled,[aria-disabled="true"]')) return;
+      const rect = hit.getBoundingClientRect();
+      if (rect.width > innerWidth*.85 || rect.height > innerHeight*.65) return;
+      place(bracket, rect.left-4, rect.top-4);
+      bracket.style.width = rect.width+8 + "px";
+      bracket.style.height = rect.height+8 + "px";
+      bracket.hidden = false;
+    }
+
+    function steer(distance) {
+      const dx = Number(keys.has("ArrowRight")) - Number(keys.has("ArrowLeft"));
+      const dy = Number(keys.has("ArrowDown")) - Number(keys.has("ArrowUp"));
+      const length = Math.hypot(dx, dy) || 1;
+      x = inset(x + dx*distance/length, innerWidth, 10);
+      y = inset(y + dy*distance/length, innerHeight, 10);
+    }
+
+    function tick() {
+      raf = 0;
+      if (!host.isConnected) return stop();
+      const now = performance.now();
+      const dt = (now-last)/1000;
+      // A tap is a fine nudge. Holding a direction uses elapsed time, never OS repeat.
+      if (keys.size) steer(AIM_SPEED*Math.max(0, now-Math.max(last, heldSince+85))/1000);
+      last = now;
+      const locked = keys.size === 0;
+      aim.classList.toggle("locked", locked);
+      label.hidden = !locked;
+      place(aim, x, y);
+      place(label, inset(x, innerWidth, 65), y < 46 ? y+31 : y-31);
+      if (!locked) {
+        bracket.hidden = true;
+        scanned = null;
+      } else if (!scanned) {
+        scan();
+        scanned = true;
+      }
+
+      // Approach from the nearer side, leaving the exact target clear.
+      if (x < 103 || (x < sx-18 && x < innerWidth-103)) side = 1;
+      else if (x > innerWidth-103 || x > sx+18) side = -1;
+      const gx = inset(x+side*62, innerWidth, 40), gy = inset(y, innerHeight, 40);
+      const dx = gx-sx, dy = gy-sy, distance = Math.hypot(dx, dy);
+      const step = SHIP_SPEED*dt;
+      const flying = distance > step;
+      if (flying) {
+        sx += dx*step/distance;
+        sy += dy*step/distance;
+      } else {
+        sx = gx;
+        sy = gy;
+      }
+      place(ship, sx, sy);
+
+      // Ease orientation only. The eye follows the heading, then faces the lock.
+      const cruise = Math.min(1, distance/46);
+      const heading = distance ? dx/distance : 0;
+      const face = asset.id === "probe" ? .65 : 1.06;
+      const turn = cruise*Math.asin(.92*heading) - (1-cruise)*side*face;
+      const pitch = cruise*Math.atan2(.92*dy, .392*distance) + (1-cruise)*.24;
+      const lean = clamp((turn-yaw)*.37+.17*heading*cruise, -.46, .46);
+      const ease = 1-Math.exp(-dt*16);
+      yaw += (turn-yaw)*ease;
+      tilt += (pitch-tilt)*ease;
+      bank += (lean-bank)*ease;
+      const settling = Math.max(Math.abs(turn-yaw), Math.abs(pitch-tilt), Math.abs(bank)) > .001;
+      const changed = !painted || Math.max(Math.abs(yaw-painted[0]), Math.abs(tilt-painted[1]), Math.abs(bank-painted[2])) > .001;
+      if (changed && (!painted || now-lastPaint >= 1000/60-1 || !settling)) {
+        draw(yaw, tilt, bank);
+        painted = [yaw, tilt, bank];
+        lastPaint = now;
+      }
+      if (flying || !locked || settling) raf = requestAnimationFrame(tick);
+    }
+
+    function wake() {
+      if (raf || signal.aborted) return;
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    }
+    function release() {
+      keys.clear();
+      scanned = null;
+      wake();
+    }
+    function listen(event, fn) {
+      window.addEventListener(event, fn, { capture: true, signal });
+    }
+    listen("keydown", e => {
+      if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || editing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return stop();
+      }
+      if (!arrows.includes(e.key)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat || keys.has(e.key)) return;
+      if (!keys.size) heldSince = performance.now();
+      keys.add(e.key);
+      steer(4);
+      scanned = null;
+      wake();
+    });
+    listen("keyup", e => {
+      if (!keys.delete(e.key)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      wake();
+    });
+    listen("blur", e => { if (e.target === window) release(); });
+    listen("focusin", e => { if (editing(e)) release(); });
+    listen("visibilitychange", () => { last = performance.now(); release(); });
+    listen("resize", () => { steer(0); scanned = null; wake(); });
+    listen("scroll", () => { scanned = null; wake(); });
+    listen("pagehide", stop);
+    signal.addEventListener("abort", () => {
+      cancelAnimationFrame(raf);
+      host.remove();
+    });
+    session = controller;
+    session.ship = asset.id;
+    tick();
+    return asset.id;
+  }
+  return { start, stop, active: () => session?.ship || null };
+})();

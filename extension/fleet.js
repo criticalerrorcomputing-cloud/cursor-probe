@@ -1,0 +1,1 @@
+globalThis.fleet = { probe: "Probe" };

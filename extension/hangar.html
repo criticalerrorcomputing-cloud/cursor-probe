@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cursor Probe</title>
+  <link rel="stylesheet" href="hangar.css">
+  <script defer src="fleet.js"></script>
+  <script defer src="renderer.js"></script>
+  <script defer src="reticles.js"></script>
+  <script defer src="flight.js"></script>
+  <script defer src="hangar.js"></script>
+</head>
+<body>
+  <main>
+    <header><img src="icons/32.png" alt=""> Cursor Probe <span>CEC</span></header>
+    <section aria-label="Ship selection">
+      <div class="orbit"></div>
+      <canvas width="324" height="324" aria-hidden="true"></canvas>
+      <button id="prev" aria-label="Previous ship">‹</button>
+      <button id="next" aria-label="Next ship">›</button>
+      <div class="meter"></div>
+      <h1 aria-live="polite">Probe</h1>
+    </section>
+    <div class="controls">
+      <button id="launch" disabled>Launch</button>
+      <p id="notice" role="status" hidden></p>
+      <p>Steer <span><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd></span></p>
+      <p>Dock <span><kbd>Esc</kbd></span></p>
+      <p id="toggle">Launch or dock <span><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd></span></p>
+    </div>
+  </main>
+</body>
+</html>
