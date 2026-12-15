@@ -1,0 +1,187 @@
+// Run from the repository root with Playwright and Chromium / Chrome for Testing.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { chromium } = require("playwright");
+const { test } = require("node:test");
+
+const source = path.resolve("extension");
+const results = path.resolve("test-results");
+fs.mkdirSync(results, { recursive: true });
+const browserOptions = process.env.CHROME_PATH ?
+  { executablePath: process.env.CHROME_PATH } : { channel: "chromium" };
+
+test("unpacked extension on a local page", async t => {
+  // A headless test cannot press the browser toolbar to grant activeTab.
+  // Give only this disposable copy permission for the intercepted fixture.
+  const folder = path.join(results, "fixture");
+  fs.cpSync(source, folder, { recursive: true });
+  const manifest = require("../extension/manifest.json");
+  assert.deepEqual(manifest.permissions, ["activeTab","scripting","storage"]);
+  assert(!manifest.host_permissions);
+  fs.writeFileSync(path.join(folder, "manifest.json"),
+    JSON.stringify({ ...manifest, host_permissions: ["http://127.0.0.1/*"] }));
+  const context = await chromium.launchPersistentContext("", {
+    ...browserOptions, headless: true, ignoreDefaultArgs: ["--disable-extensions"],
+    args: ["--disable-extensions-except="+folder, "--load-extension="+folder],
+    viewport: { width: 1100, height: 700 }
+  });
+  t.after(() => context.close());
+  const page = context.pages()[0];
+  page.setDefaultTimeout(5000);
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 6000 });
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.route("http://127.0.0.1/**", r => r.fulfill({ contentType: "text/html",
+    body: '<!doctype html><style>body{background:#19162a;height:300vh}button{position:fixed;left:45%;top:46%;width:10%;height:8%}</style><button>Test target</button><input value="test">'
+  }));
+  await page.goto("http://127.0.0.1/");
+  const tabId = await worker.evaluate(async () => (await chrome.tabs.query({active:true}))[0].id);
+  const invoke = (command, ship) => worker.evaluate(([id, cmd, name]) => control(id, cmd, name), [tabId, command, ship]);
+  assert.equal(await invoke("status"), null);
+  const commands = await worker.evaluate(() => chrome.commands.getAll());
+  assert(commands.find(cmd => cmd.name === "toggle-flight").shortcut, "Shortcut wasn't registered");
+  // Exercise the real popup, including its message to the extension worker.
+  await worker.evaluate(() => chrome.action.openPopup());
+  const client = await context.newCDPSession(page);
+  // openPopup resolves when the window opens, before its document loads.
+  await page.waitForTimeout(600);
+  const { targetInfos } = await client.send("Target.getTargets");
+  const { targetId } = targetInfos.find(info => info.url.endsWith("/hangar.html"));
+  const { sessionId } = await client.send("Target.attachToTarget", {targetId});
+  const expression = `(function launchWhenReady() {
+    const button = document.querySelector("#launch:enabled");
+    if (button) button.click();
+    else setTimeout(launchWhenReady, 30);
+  })()`;
+  await client.send("Target.sendMessageToTarget", {
+    sessionId, message: JSON.stringify({id: 1, method: "Runtime.evaluate", params: {expression}})
+  });
+  const aim = page.locator(".aim"), ship = page.locator(".ship");
+  const label = page.locator(".label");
+  const center = async locator => {
+    const box = await locator.boundingBox();
+    return [box.x + box.width/2, box.y + box.height/2];
+  };
+  await label.waitFor();
+  assert.equal(await invoke("status"), "probe");
+  assert.equal(await label.textContent(), "Target Locked");
+  assert(await page.locator(".bracket").isVisible());
+  assert.deepEqual(await center(aim), [550,350]);
+  assert(await page.evaluate(() => document.elementFromPoint(550,350).tagName === "BUTTON"));
+  await page.waitForTimeout(1400);
+  assert.deepEqual(await center(ship), [488,350]);
+  await page.keyboard.down("ArrowRight");
+  await label.waitFor({ state: "hidden" });
+  await page.waitForTimeout(710);
+  await page.keyboard.up("ArrowRight");
+  await label.waitFor();
+  const locked = await center(aim);
+  const before = await center(ship);
+  assert(locked[0] - before[0] > 125, "Lock must happen before landing");
+  await page.screenshot({path:path.join(results,"chasing.png")});
+  await page.waitForTimeout(1100);
+  const parked = await center(ship);
+  assert(Math.abs(parked[0]-locked[0]+62)<.01);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await center(ship), parked);
+  assert.deepEqual(await center(aim), locked);
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(80);
+  assert.equal((await center(aim))[1], 346);
+  await page.focus("input");
+  const location = await center(aim);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(80);
+  assert.deepEqual(await center(aim), location);
+  assert.equal(await page.locator("input").evaluate(el => el.selectionStart), 1);
+  await page.locator("input").evaluate(el => el.blur());
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.down("ArrowLeft");
+  await page.waitForTimeout(400);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await label.waitFor();
+  const released = await center(aim);
+  assert(released[0] < location[0] && released[1] < location[1]);
+  await page.waitForTimeout(90);
+  assert.deepEqual(await center(aim), released);
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.up("ArrowLeft");
+  await page.setViewportSize({ width: 390, height: 280 });
+  await page.waitForTimeout(120);
+  const box = await label.boundingBox();
+  assert(box.x >= 0 && box.x+box.width <= 390 && box.y >= 0 && box.y+box.height <= 280);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.keyboard.press("Escape");
+  assert.equal(await invoke("status"), null);
+  assert.equal(await ship.count(), 0);
+  assert(await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true }))));
+  const ids = await worker.evaluate(() => Object.keys(fleet));
+  for (const id of ids) {
+    assert.equal(await invoke("launch", id), id);
+    assert.equal(await ship.count(), 1);
+    assert(await ship.evaluate(c => {
+      const rgba = c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+      return rgba.filter((v,i) => i%4 === 3 && v > 0).length > 500;
+    }), id + " has no visible pixels");
+  }
+  assert.equal(await invoke("toggle"), null);
+  assert.equal(await ship.count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("Launched and switched", ids.length, "ships");
+});
+
+test("standalone preview, frame timing and idle stop", async t => {
+  const browser = await chromium.launch({ ...browserOptions, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 620 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(pathToFileURL(path.join(source, "hangar.html")).href);
+  await page.click("#launch");
+  await page.locator(".ship").waitFor();
+  await page.waitForTimeout(1600);
+  await page.screenshot({ path: path.join(results, "preview.png") });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(50);
+  assert.equal(await page.textContent("#launch"), "Launch Probe");
+  await page.click("#next");
+  await page.waitForSelector("#launch:enabled");
+  assert.equal(await page.textContent("h1"), "Fighter");
+  await page.click("#prev");
+  await page.waitForSelector("#launch:enabled");
+  // Integrate identical flights at different display refresh rates.
+  for (const hz of [30, 60, 90, 144]) {
+    const report = await page.evaluate(async hz => {
+      let now = 0, queue = [], draws = 0;
+      const original = createShip;
+      globalThis.createShip = async (...args) => {
+        const render = await original(...args);
+        return (...pose) => { draws++; render(...pose); };
+      };
+      const frame = window.requestAnimationFrame;
+      window.requestAnimationFrame = f => queue.push(f);
+      performance.now = () => now;
+      await cursorProbe.start(cursorProbeAsset);
+      const c = [...document.querySelectorAll("div")].find(el => el.shadowRoot).shadowRoot.querySelector("canvas");
+      const pos = () => { const m = new DOMMatrix(c.style.transform); return [m.e,m.f]; };
+      let [x,y] = pos(), distance = 0;
+      for(let i = 1; i <= 3*hz; i++) {
+        now = i*1000/hz;
+        queue.splice(0).forEach(cb => cb(now));
+        const [a,b] = pos();
+        if (i <= hz/2) distance += Math.hypot(a-x,b-y);
+        x = a; y = b;
+      }
+      cursorProbe.stop();
+      delete performance.now;
+      window.requestAnimationFrame = frame;
+      globalThis.createShip = original;
+      return { hz, distance, x, y, draws, pending: queue.length };
+    }, hz);
+    console.log(report);
+    assert(Math.abs(report.distance-105) < .02);
+    assert.deepEqual([report.x, report.y, report.pending], [488,310,0]);
+    assert(report.draws < 80);
+  }
+});

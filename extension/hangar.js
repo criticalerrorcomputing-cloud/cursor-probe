@@ -36,8 +36,8 @@ async function select(id) {
   const draw = await createShip(get("canvas"), cursorProbeAsset);
   if (token !== revision) return;
   draw(id === "probe" ? .64 : 1.06, id === "probe" ? .16 : .54, -.08);
-  launch.disabled = false;
   if (!preview) await chrome.storage.local.set({ ship: id });
+  if (token === revision) launch.disabled = false;
 }
 
 async function init() {
@@ -46,7 +46,7 @@ async function init() {
     document.body.classList.add("preview");
     get("#toggle").hidden = true;
     window.addEventListener("keydown", e => {
-      if (e.key === "Escape") queueMicrotask(() => { active = cursorProbe.active(); update(); });
+      if (e.key === "Escape") setTimeout(() => { active = cursorProbe.active(); update(); }, 0);
     }, true);
   } else {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -56,7 +56,7 @@ async function init() {
     const result = await request("status");
     active = result.active;
     if (result.unavailable) notice("Open a regular website to launch. Chrome protects this page.");
-    if (!(await chrome.commands.getAll()).some(c => c.name === "toggle-flight" && c.shortcut === "Alt+Shift+P")) {
+    if (!(await chrome.commands.getAll()).some(c => c.name === "toggle-flight" && c.shortcut === "Alt+P")) {
       get("#toggle").hidden = true;
     }
   }

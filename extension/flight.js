@@ -18,6 +18,8 @@ globalThis.cursorProbe = (() => {
     stop();
     const controller = new AbortController();
     const { signal } = controller;
+    session = controller;
+    session.ship = asset.id;
     const host = document.createElement("div");
     host.setAttribute("aria-hidden", "true");
     host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;overflow:hidden!important";
@@ -52,7 +54,13 @@ globalThis.cursorProbe = (() => {
     const label = element("div", "label");
     label.textContent = "Target Locked";
     ship.width = ship.height = 216;
-    const draw = await createShip(ship, asset);
+    let draw;
+    try {
+      draw = await createShip(ship, asset);
+    } catch (error) {
+      if (!signal.aborted) stop();
+      throw error;
+    }
     if (signal.aborted) return null;
     document.documentElement.append(host);
     const keys = new Set();
@@ -60,7 +68,7 @@ globalThis.cursorProbe = (() => {
     let sx = Math.max(40, x-235), sy = Math.min(innerHeight-40, y+115);
     let yaw = .6, tilt = -.2, bank = 0;
     let last = performance.now(), heldSince = last, raf = 0;
-    let painted = null, lastPaint = 0, scanned = null;
+    let painted = null, nextPaint = 0, cost = 0, rate = 60, scanned = false;
 
     function place(node, px, py) {
       node.style.transform = "translate3d(" + px + "px," + py + "px,0)";
@@ -103,7 +111,7 @@ globalThis.cursorProbe = (() => {
       place(label, inset(x, innerWidth, 65), y < 46 ? y+31 : y-31);
       if (!locked) {
         bracket.hidden = true;
-        scanned = null;
+        scanned = false;
       } else if (!scanned) {
         scan();
         scanned = true;
@@ -138,10 +146,18 @@ globalThis.cursorProbe = (() => {
       bank += (lean-bank)*ease;
       const settling = Math.max(Math.abs(turn-yaw), Math.abs(pitch-tilt), Math.abs(bank)) > .001;
       const changed = !painted || Math.max(Math.abs(yaw-painted[0]), Math.abs(tilt-painted[1]), Math.abs(bank-painted[2])) > .001;
-      if (changed && (!painted || now-lastPaint >= 1000/60-1 || !settling)) {
+      // Keep a deadline instead of rounding each interval to the nearest
+      // display frame. Slow devices can skip poses without slowing the flight.
+      if (changed && (now+.7 >= nextPaint || (!settling && !flying && locked))) {
+        const startPaint = performance.now();
         draw(yaw, tilt, bank);
         painted = [yaw, tilt, bank];
-        lastPaint = now;
+        cost += .08 * (Math.min(20, performance.now()-startPaint) - cost);
+        if (cost > 9) rate = 20;
+        else if (cost < 4) rate = 60;
+        else if ((rate === 60 && cost > 5) || (rate === 20 && cost < 8)) rate = 30;
+        const interval = 1000/rate;
+        nextPaint = (now-nextPaint >= interval ? now : nextPaint) + interval;
       }
       if (flying || !locked || settling) raf = requestAnimationFrame(tick);
     }
@@ -153,27 +169,27 @@ globalThis.cursorProbe = (() => {
     }
     function release() {
       keys.clear();
-      scanned = null;
+      scanned = false;
       wake();
     }
     function listen(event, fn) {
       window.addEventListener(event, fn, { capture: true, signal });
     }
     listen("keydown", e => {
-      if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || editing(e)) return;
+      if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();
         return stop();
       }
-      if (!arrows.includes(e.key)) return;
+      if (!arrows.includes(e.key) || editing(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.repeat || keys.has(e.key)) return;
       if (!keys.size) heldSince = performance.now();
       keys.add(e.key);
       steer(4);
-      scanned = null;
+      scanned = false;
       wake();
     });
     listen("keyup", e => {
@@ -185,15 +201,13 @@ globalThis.cursorProbe = (() => {
     listen("blur", e => { if (e.target === window) release(); });
     listen("focusin", e => { if (editing(e)) release(); });
     listen("visibilitychange", () => { last = performance.now(); release(); });
-    listen("resize", () => { steer(0); scanned = null; wake(); });
-    listen("scroll", () => { scanned = null; wake(); });
+    listen("resize", () => { steer(0); scanned = false; wake(); });
+    listen("scroll", () => { scanned = false; wake(); });
     listen("pagehide", stop);
     signal.addEventListener("abort", () => {
       cancelAnimationFrame(raf);
       host.remove();
     });
-    session = controller;
-    session.ship = asset.id;
     tick();
     return asset.id;
   }

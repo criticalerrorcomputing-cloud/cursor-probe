@@ -2,14 +2,22 @@
 
 Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Steer the reticle, release the arrows and watch **Target Locked** appear. Probe turns and banks toward the new position at a constant 210 CSS pixels per second. He parks just beside the hotspot so you can still see it.
 
+![The Cursor Probe hangar and a 3D Probe parked beside the locked reticle](preview.png)
+
 ## Try it
 
 1. [Download the current build](https://github.com/criticalerrorcomputing-cloud/cursor-probe/archive/refs/heads/main.zip) and extract it.
 2. For a quick flight without installing anything, open `extension/hangar.html` in Chrome and click **Launch Probe**.
 3. To fly on websites, go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the extracted `extension` folder containing `manifest.json`.
-4. On a regular website, open **Cursor Probe** from the Extensions menu and click **Launch Probe**. You can also use **Alt + Shift + P** if Chrome assigned the shortcut.
+4. On a regular website, open **Cursor Probe** from the Extensions menu and click **Launch Probe**. **Alt + P** also launches or docks your last selection. If the shortcut is taken, assign one at `chrome://extensions/shortcuts`.
 
 Tap an arrow for a four-pixel nudge or hold two to steer diagonally. Release to lock. **Esc** docks the ship and gives the arrows back to the page. Text fields keep their normal editing keys. The reticle is visual and leaves your real mouse and clicks alone.
+
+## Pick a ship
+
+Use the chevrons in the hangar to browse **Probe**, Fighter, Red Leader, Corvette, Frigate, Destroyer, Cruiser, Battlecruiser, Battleship, Dreadnaught and Titan. Select **Launch** or **Switch to** to fly your choice. Red Leader is a red finish on the Fighter hull.
+
+Probe uses the storefront's 1,500-triangle mesh, textures and glowing eye. The other ships use 1,488 to 2,527 triangles each. Only the selected ship loads into the page.
 
 ## How it works
 
@@ -18,3 +26,21 @@ The extension runs only when launched in a tab. Chrome protects its own pages an
 The model, textures and targeting artwork are packaged with the extension. A small canvas renderer draws the ship when its orientation changes. Movement uses elapsed time independently of pose rendering.
 
 To work on the extension, clone this repository and load `extension/` unpacked. No build step is needed. After editing, reload the extension in Chrome and refresh your test tab.
+
+## Run the checks
+
+With Node.js 22 or newer, run these from the repository root.
+
+```sh
+npm install --no-save playwright
+npx playwright install chromium
+node --test tests/chrome.cjs
+```
+
+To use an existing Chrome for Testing installation, set `CHROME_PATH` to its executable. The tests launch a disposable headless profile. A test-only copy has permission to run on a simulated loopback page so the popup can launch without pressing a browser toolbar button. The distributed extension uses `activeTab`.
+
+The tests check ship switching, target acquisition, landing, keyboard focus, resizing and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check the same half-second travel distance and zero pending animation frames at rest.
+
+## Preparing models
+
+The runtime ships with all packed assets. The optional offline converter in `tools/pack.cjs` expects CEC's prepared model directory, including `space-textures/`. The full-size source models are separate. With `three@0.183`, `sharp@0.34` and `meshoptimizer@1.0.1` installed, run `node tools/pack.cjs <models-directory> fighter` from the repository root to repack Fighter. Probe comes directly from the storefront.
