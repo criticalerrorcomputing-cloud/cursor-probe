@@ -36,6 +36,13 @@ globalThis.createShip = async function createShip(canvas, asset) {
   const depth = new Float32Array(n*n);
   const [X, Y, Z, light, rim] = Array.from({ length: 5 }, () => new Float32Array(count));
   const scale = n * .91;
+  const stride = asset.size*4;
+
+  function filtered(s, fx, fy) {
+    const top = base[s] + fx*(base[s+4]-base[s]);
+    const bottom = base[s+stride] + fx*(base[s+stride+4]-base[s+stride]);
+    return top + fy*(bottom-top);
+  }
 
   return function draw(yaw, tilt, bank = 0) {
     const cr = Math.cos(bank), sr = Math.sin(bank);
@@ -72,13 +79,25 @@ globalThis.createShip = async function createShip(canvas, asset) {
         const z = w*Z[i]+u*Z[j]+v*Z[m], pos = py*n+px;
         if (z < depth[pos]) continue;
         depth[pos] = z;
-        const tx = Math.min(asset.size-1, (w*uv[i*2]+u*uv[j*2]+v*uv[m*2]) | 0);
-        const ty = Math.min(asset.size-1, (w*uv[i*2+1]+u*uv[j*2+1]+v*uv[m*2+1]) | 0);
-        const s = (ty*asset.size+tx)*4, o = pos*4;
+        const tx = w*uv[i*2]+u*uv[j*2]+v*uv[m*2];
+        const ty = w*uv[i*2+1]+u*uv[j*2+1]+v*uv[m*2+1];
+        const o = pos*4;
         const l = w*light[i]+u*light[j]+v*light[m], edge = w*rim[i]+u*rim[j]+v*rim[m];
-        pixels[o] = base[s]*l + (glow ? glow[s]*1.8 : 0) + edge*50;
-        pixels[o+1] = base[s+1]*l + (glow ? glow[s+1]*1.5 : 0) + edge*118;
-        pixels[o+2] = base[s+2]*l + (glow ? glow[s+2] : 0) + edge*180;
+        if (glow) {
+          // Storefront Probe retains its original color and emissive maps.
+          const s = (Math.min(asset.size-1,ty|0)*asset.size+Math.min(asset.size-1,tx|0))*4;
+          pixels[o] = base[s]*l + glow[s]*1.8 + edge*50;
+          pixels[o+1] = base[s+1]*l + glow[s+1]*1.5 + edge*118;
+          pixels[o+2] = base[s+2]*l + glow[s+2] + edge*180;
+        } else {
+          // The baked islands have gutters around every face. Sample across
+          // adjacent texel centers to avoid sparkling details during a turn.
+          const x0 = (tx-.5)|0, y0 = (ty-.5)|0, s = y0*stride+x0*4;
+          const fx = tx-.5-x0, fy = ty-.5-y0;
+          pixels[o] = filtered(s,fx,fy)*l + edge*50;
+          pixels[o+1] = filtered(s+1,fx,fy)*l + edge*118;
+          pixels[o+2] = filtered(s+2,fx,fy)*l + edge*180;
+        }
         pixels[o+3] = 255;
       }
     }

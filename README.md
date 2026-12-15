@@ -7,9 +7,10 @@ Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) litt
 ### While steering with the arrows
 
 - Hold **Left Shift** for blue streaks and double ship speed, from 210 to 420 CSS pixels per second. The reticle keeps its normal speed.
-- Tap **Space** to fire a pink pulse along the arrow direction, including diagonals. Hold it for continuous fire. You can fire and boost together.
+- Tap **Space** to fire along the ship’s visible heading. Hold it for continuous fire. During a turn, each pulse follows the nose at the moment it leaves the ship. If Probe faces straight out of the screen, the first pulse follows the steering direction.
+- Hold an arrow against the edge of the window to scroll. Two arrows scroll diagonally at a corner. A scrollable panel under the reticle moves first, then the page. Release the arrows to stop scrolling.
 
-Release the arrows to end both actions. With mouse steering, Shift and Space keep their normal browser behavior. The effects work on all 11 ships and never interact with the page.
+Release the arrows to end these actions. Parking the mouse near an edge never starts a scroll. With mouse steering, Shift and Space keep their normal browser behavior. The effects work on all 11 ships and clicks pass through them.
 
 ## Try it
 
@@ -32,7 +33,9 @@ Windows users can optionally put both files from [windows](windows/) beside the 
 
 Use the chevrons in the hangar to browse **Probe**, Fighter, Red Leader, Corvette, Frigate, Destroyer, Cruiser, Battlecruiser, Battleship, Dreadnaught and Titan. Select **Launch** or **Switch to** to fly your choice. Red Leader is a red finish on the Fighter hull.
 
-Probe uses the storefront's 1,500-triangle mesh, textures and glowing eye. The other ships use 1,488 to 2,527 triangles each. Only the selected ship loads into the page.
+Probe uses the storefront's 1,500-triangle mesh, textures and glowing eye. The other ships use 2,388 to 3,191 triangles each. Only the selected ship loads into the page.
+
+![The ship models rendered at hangar and flight sizes](fleet.png)
 
 ## How it works
 
@@ -54,8 +57,10 @@ node --test tests/chrome.cjs
 
 To use an existing Chrome for Testing installation, set `CHROME_PATH` to its executable. The tests launch a disposable headless profile. A test-only copy has permission to run on a simulated loopback page so the popup can launch without pressing a browser toolbar button. The distributed extension uses `activeTab`.
 
-The tests check ship switching, mouse and arrow steering, boost trails, firing, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check normal and boosted travel distances and zero pending animation frames at rest.
+The tests check ship switching, mouse and arrow steering, scrolling in nested panels and on the page, boost trails, firing, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check shot alignment during turns, normal and boosted travel distances and zero pending animation frames at rest.
 
 ## Preparing models
 
-The runtime ships with all packed assets. The optional offline converter in `tools/pack.cjs` expects CEC's prepared model directory, including `space-textures/`. The full-size source models are separate. With `three@0.183`, `sharp@0.34` and `meshoptimizer@1.0.1` installed, run `node tools/pack.cjs <models-directory> fighter` from the repository root to repack Fighter. Probe comes directly from the storefront.
+The runtime includes all packed assets. The optional offline converter requires the separate original CEC clean GLB files with embedded textures, or `titan-rigged.glb` for Titan. Install `three@0.183`, `three-mesh-bvh@0.9.15`, `sharp@0.34` and `meshoptimizer@1.0.1`. Run `node tools/pack.cjs <models-directory> fighter` from the repository root to repack Fighter. Probe comes directly from the storefront.
+
+The converter welds positions on a copy of the hull and simplifies that copy. Each new triangle gets its own padded texture region. For each sample, the converter finds the nearest point on the original surface and uses that face’s texture coordinates to transfer the original paint. The resulting model and color map load without a network request.

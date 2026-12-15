@@ -5,6 +5,8 @@ globalThis.cursorProbe = (() => {
   const PULSE_SPEED = 1100;
   const PULSE_INTERVAL = 165;
   const AIM_SPEED = 480;
+  const EDGE = 10;
+  const SCROLL_SPEED = 480;
   const MOUSE_REST_MS = 140;
   const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
   const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
@@ -137,6 +139,7 @@ globalThis.cursorProbe = (() => {
     const keys = new Set();
     let leftShift = false, spaceCaptured = false, firing = false, nextShot = 0;
     let x = innerWidth/2, y = innerHeight/2, mouseUntil = 0;
+    let scrollRemainderX = 0, scrollRemainderY = 0;
     let sx = Math.max(40, x-235), sy = Math.min(innerHeight-40, y+115);
     let yaw = .6, tilt = -.2, bank = 0;
     let last = performance.now(), heldSince = last, raf = 0;
@@ -167,25 +170,76 @@ globalThis.cursorProbe = (() => {
       return [dx/length, dy/length];
     }
 
-    function steer(distance) {
+    function steer(distance, seconds = 0) {
       const [vx, vy] = direction();
-      x = inset(x + vx*distance, innerWidth, 10);
-      y = inset(y + vy*distance, innerHeight, 10);
+      // Exclude desktop scrollbars so the hotspot stays over page content.
+      const viewport = document.compatMode === "BackCompat" ? document.body : document.documentElement;
+      const width = Math.min(viewport?.clientWidth || innerWidth, innerWidth);
+      const height = Math.min(viewport?.clientHeight || innerHeight, innerHeight);
+      x = inset(x + vx*distance, width, EDGE);
+      y = inset(y + vy*distance, height, EDGE);
+      if (!seconds) return;
+      const horizontal = vx < 0 ? x <= EDGE : vx > 0 && x >= width-EDGE;
+      const vertical = vy < 0 ? y <= EDGE : vy > 0 && y >= height-EDGE;
+      const amount = SCROLL_SPEED * Math.min(seconds, .05);
+      scrollRemainderX = horizontal ? scrollRemainderX + vx*amount : 0;
+      scrollRemainderY = vertical ? scrollRemainderY + vy*amount : 0;
+      const left = Math.trunc(scrollRemainderX), top = Math.trunc(scrollRemainderY);
+      scrollRemainderX -= left;
+      scrollRemainderY -= top;
+      if (left || top) scrollEdge(left, top);
+    }
+
+    function scrollEdge(left, top) {
+      // Consume each axis in the nearest scrollable panel first. Only the
+      // distance left over at its limit continues to an ancestor or the page.
+      let el = document.elementFromPoint(x,y);
+      while (el?.shadowRoot?.elementFromPoint) {
+        const inner = el.shadowRoot.elementFromPoint(x,y);
+        if (!inner || inner === el) break;
+        el = inner;
+      }
+      while (el && el !== document.scrollingElement && (left || top)) {
+        const canX = left && el.scrollWidth > el.clientWidth;
+        const canY = top && el.scrollHeight > el.clientHeight;
+        if (canX || canY) {
+          const style = getComputedStyle(el);
+          const dx = canX && /^(auto|scroll|overlay)$/.test(style.overflowX) ? left : 0;
+          const dy = canY && /^(auto|scroll|overlay)$/.test(style.overflowY) ? top : 0;
+          if (dx || dy) {
+            const beforeX = el.scrollLeft, beforeY = el.scrollTop;
+            el.scrollBy({ left:dx, top:dy, behavior:"instant" });
+            if (dx) left -= clamp(el.scrollLeft-beforeX, Math.min(0,dx), Math.max(0,dx));
+            if (dy) top -= clamp(el.scrollTop-beforeY, Math.min(0,dy), Math.max(0,dy));
+          }
+        }
+        el = el.parentElement || el.getRootNode().host;
+      }
+      if (left || top) window.scrollBy({ left, top, behavior:"instant" });
     }
 
     function fire(now) {
-      const [vx, vy] = direction();
-      if (!vx && !vy) return;
+      if (!direction().some(Boolean)) return;
+      // Project the rendered ship's +X nose with the same camera as draw().
+      // Banking rotates around that axis. Arrow input may already have
+      // changed while the ship is still turning or reusing a painted pose.
+      const [azimuth, elevation] = painted;
+      const nx = Math.sin(azimuth);
+      const ny = Math.cos(azimuth)*Math.sin(elevation);
+      const length = Math.hypot(nx, ny);
+      // A nose pointing straight at the viewer has no screen direction.
+      const [vx, vy] = length > .001 ? [nx/length, ny/length] : direction();
+      const offset = 8 + 80*.91*length*(asset.id === "probe" ? .323 : .5);
       const node = element("div", "pulse");
       root.insertBefore(node, ship);
-      pulses.add({ node, vx, vy, x:sx, y:sy, start:now, angle:Math.atan2(vy, vx) });
+      pulses.add({ node, vx, vy, offset, x:sx, y:sy, start:now, angle:Math.atan2(vy, vx) });
       nextShot = now + PULSE_INTERVAL;
     }
 
     function movePulses(now) {
       if (firing && now >= nextShot) fire(now);
       for (const p of pulses) {
-        const travel = 30 + (now-p.start)*PULSE_SPEED/1000;
+        const travel = p.offset + (now-p.start)*PULSE_SPEED/1000;
         const px = p.x + p.vx*travel, py = p.y + p.vy*travel;
         if (px < -50 || py < -50 || px > innerWidth+50 || py > innerHeight+50) {
           p.node.remove();
@@ -202,7 +256,10 @@ globalThis.cursorProbe = (() => {
       const now = performance.now();
       const dt = (now-last)/1000;
       // A tap is a fine nudge. Holding a direction uses elapsed time, never OS repeat.
-      if (keys.size) steer(AIM_SPEED*Math.max(0, now-Math.max(last, heldSince+85))/1000);
+      if (keys.size) {
+        const held = Math.max(0, now-Math.max(last, heldSince+85))/1000;
+        steer(AIM_SPEED*held, held);
+      }
       last = now;
       const locked = keys.size === 0 && now >= mouseUntil;
       aim.classList.toggle("locked", locked);
@@ -231,7 +288,6 @@ globalThis.cursorProbe = (() => {
       }
       place(ship, sx, sy);
       const trailing = showTrail(now, sx, sy, boosting && distance > 0 && step > 0, dx, dy);
-      movePulses(now);
 
       // Turn into the flight path and level out before touching down.
       const cruise = clamp((distance-step)/54, 0, 1);
@@ -264,6 +320,7 @@ globalThis.cursorProbe = (() => {
         const interval = 1000/rate;
         nextPaint = (!flying || now-nextPaint >= interval ? now : nextPaint) + interval;
       }
+      movePulses(now);
       if (flying || !locked || trailing || pulses.size) raf = requestAnimationFrame(tick);
     }
 
@@ -274,6 +331,7 @@ globalThis.cursorProbe = (() => {
     }
     function release() {
       keys.clear();
+      scrollRemainderX = scrollRemainderY = 0;
       leftShift = spaceCaptured = firing = false;
       mouseUntil = 0;
       scanned = false;
@@ -337,7 +395,10 @@ globalThis.cursorProbe = (() => {
       if (e.code === "Space" && spaceCaptured) {
         spaceCaptured = firing = false;
       } else if (keys.delete(e.key)) {
-        if (!keys.size) firing = false;
+        if (!keys.size) {
+          scrollRemainderX = scrollRemainderY = 0;
+          firing = false;
+        }
       } else return;
       e.preventDefault();
       e.stopImmediatePropagation();

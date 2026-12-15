@@ -130,6 +130,39 @@ test("unpacked extension on a local page", async t => {
   const box = await label.boundingBox();
   assert(box.x >= 0 && box.x+box.width <= 390 && box.y >= 0 && box.y+box.height <= 280);
   assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.evaluate(() => {
+    document.body.style.width = "300vw";
+    document.documentElement.style.scrollBehavior = "smooth";
+    const panel = document.createElement("div");
+    panel.id = "panel";
+    panel.style.cssText = "position:fixed;right:0;bottom:0;width:140px;height:140px;overflow:auto";
+    panel.innerHTML = '<div style="height:310px;width:310px"></div>';
+    document.body.append(panel);
+  });
+  // Mouse proximity alone must never trigger scrolling.
+  await page.mouse.move(387,277);
+  await page.waitForTimeout(350);
+  const offsets = () => page.evaluate(() => [scrollX,scrollY,panel.scrollLeft,panel.scrollTop]);
+  assert.deepEqual(await offsets(),[0,0,0,0]);
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ArrowDown");
+  await page.waitForFunction(() => panel.scrollLeft > 10 && panel.scrollTop > 10);
+  assert.deepEqual((await offsets()).slice(0,2),[0,0]);
+  await page.waitForFunction(() => scrollX > 45 && scrollY > 45);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.up("ArrowDown");
+  const paused = await offsets();
+  assert.deepEqual(paused.slice(2),[170,170]);
+  await page.waitForTimeout(180);
+  assert.deepEqual(await offsets(),paused);
+  await page.mouse.move(2,2);
+  await page.waitForTimeout(200);
+  assert.deepEqual(await offsets(),paused);
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.down("ArrowLeft");
+  await page.waitForFunction(() => scrollX === 0 && scrollY === 0);
+  await page.keyboard.up("ArrowLeft");
+  await page.keyboard.up("ArrowUp");
   await page.keyboard.press("Escape");
   assert.equal(await invoke("status"), null);
   assert.equal(await ship.count(), 0);
@@ -193,7 +226,7 @@ test("keyboard boost and fire stay out of mouse control", async t => {
     const root = Array.from(document.querySelectorAll("div")).find(el => el.shadowRoot).shadowRoot;
     return Array.from(root.querySelectorAll(".pulse")).some(node => {
       const m = new DOMMatrix(node.style.transform);
-      return Math.abs(m.a-Math.SQRT1_2) < .001 && Math.abs(m.b+Math.SQRT1_2) < .001;
+      return m.a > .05 && m.b < -.05;
     });
   });
   await page.keyboard.up("ArrowRight");
@@ -274,11 +307,11 @@ test("standalone preview, frame timing and idle stop", async t => {
   // Integrate identical flights at different display refresh rates.
   for (const hz of [30, 60, 90, 144]) {
     const report = await page.evaluate(async hz => {
-      let now = 0, queue = [], draws = 0;
+      let now = 0, queue = [], draws = 0, pose;
       const original = createShip;
       globalThis.createShip = async (...args) => {
         const render = await original(...args);
-        return (...pose) => { draws++; render(...pose); };
+        return (...angles) => { draws++; pose = angles; render(...angles); };
       };
       const frame = window.requestAnimationFrame;
       window.requestAnimationFrame = f => queue.push(f);
@@ -315,13 +348,26 @@ test("standalone preview, frame timing and idle stop", async t => {
       advance(.5);
       const resumed = pos()[0];
       key("keyup", "ArrowRight");
+      // Steer up while still facing right. The new bolt must follow the
+      // last visible pose, even when the next arrow points elsewhere.
+      key("keydown", "ArrowUp");
+      advance(.2);
+      const [yaw, tilt] = pose;
+      const expected = Math.atan2(Math.cos(yaw)*Math.sin(tilt), Math.sin(yaw));
+      key("keydown", "Space");
+      key("keyup", "Space");
+      advance(1/hz);
+      const bolt = c.getRootNode().querySelector(".pulse");
+      const transform = new DOMMatrix(bolt.style.transform);
+      const angle = Math.atan2(transform.b,transform.a);
+      key("keyup", "ArrowUp");
       advance(2);
       const stopped = queue.length;
       cursorProbe.stop();
       delete performance.now;
       window.requestAnimationFrame = frame;
       globalThis.createShip = original;
-      return { hz, distance, ...idle, boostTravel: boosted-normal, resumedTravel: resumed-boosted, stopped };
+      return { hz, distance, ...idle, boostTravel: boosted-normal, resumedTravel: resumed-boosted, stopped, angle, expected };
     }, hz);
     console.log(report);
     assert(Math.abs(report.distance-105) < .02);
@@ -330,5 +376,7 @@ test("standalone preview, frame timing and idle stop", async t => {
     assert(Math.abs(report.boostTravel-210) < .02);
     assert(Math.abs(report.resumedTravel-105) < .02);
     assert.equal(report.stopped, 0);
+    assert(Math.abs(report.angle-report.expected) < .0001);
+    assert(report.angle > -1.45 && report.angle < -.01);
   }
 });
