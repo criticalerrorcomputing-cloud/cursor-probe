@@ -1,8 +1,15 @@
 # Cursor Probe
 
-Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Move the mouse or steer the reticle with the arrow keys. When you stop, **Target Locked** appears. Probe keeps flying at 210 CSS pixels per second until he lands directly on the hotspot, facing forward.
+Fly [Critical Error Computing’s](https://www.criticalerrorcomputing.com/) little 3D Probe across a Chrome tab. Move the mouse or steer the reticle with the arrow keys. When you stop, **Target Locked** appears. Probe keeps flying until he lands directly on the hotspot, facing forward.
 
-![The Cursor Probe hangar and a 3D Probe centered on the locked reticle](preview.png)
+![Probe boosting with blue streaks and firing pink pulses in the hangar preview](preview.png)
+
+### While steering with the arrows
+
+- Hold **Left Shift** for blue streaks and double ship speed, from 210 to 420 CSS pixels per second. The reticle keeps its normal speed.
+- Tap **Space** to fire a pink pulse along the arrow direction, including diagonals. Hold it for continuous fire. You can fire and boost together.
+
+Release the arrows to end both actions. With mouse steering, Shift and Space keep their normal browser behavior. The effects work on all 11 ships and never interact with the page.
 
 ## Try it
 
@@ -47,7 +54,7 @@ node --test tests/chrome.cjs
 
 To use an existing Chrome for Testing installation, set `CHROME_PATH` to its executable. The tests launch a disposable headless profile. A test-only copy has permission to run on a simulated loopback page so the popup can launch without pressing a browser toolbar button. The distributed extension uses `activeTab`.
 
-The tests check ship switching, mouse and arrow steering, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check the same half-second travel distance and zero pending animation frames at rest.
+The tests check ship switching, mouse and arrow steering, boost trails, firing, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check normal and boosted travel distances and zero pending animation frames at rest.
 
 ## Preparing models
 

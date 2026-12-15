@@ -107,6 +107,12 @@ test("unpacked extension on a local page", async t => {
   await page.waitForTimeout(80);
   assert.deepEqual(await center(aim), location);
   assert.equal(await page.locator("input").evaluate(el => el.selectionStart), 1);
+  await page.keyboard.down("ShiftLeft");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("ShiftLeft");
+  await page.keyboard.press("Space");
+  assert.equal(await page.inputValue("input"), "t st");
+  assert.equal(await page.locator(".pulse").count(), 0);
   await page.locator("input").evaluate(el => el.blur());
   await page.keyboard.down("ArrowUp");
   await page.keyboard.down("ArrowLeft");
@@ -141,6 +147,77 @@ test("unpacked extension on a local page", async t => {
   assert.equal(await ship.count(), 0);
   assert.deepEqual(errors, []);
   console.log("Launched and switched", ids.length, "ships");
+});
+
+test("keyboard boost and fire stay out of mouse control", async t => {
+  const browser = await chromium.launch({ ...browserOptions, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1300, height: 640 } });
+  page.setDefaultTimeout(4000);
+  await page.goto(pathToFileURL(path.join(source, "hangar.html")).href);
+  await page.click("#launch");
+  await page.locator(".ship").waitFor();
+  const trail = page.locator(".boost"), shots = page.locator(".pulse");
+  await page.evaluate(() => {
+    document.activeElement.blur();
+    window.pageSpaces = 0;
+    document.addEventListener("keydown", e => {
+      if (e.code === "Space") window.pageSpaces++;
+    });
+  });
+  await page.keyboard.down("ShiftLeft");
+  await page.mouse.move(650, 320);
+  await page.keyboard.press("Space");
+  assert.equal(await page.evaluate(() => pageSpaces), 1);
+  assert.equal(await shots.count(), 0);
+  assert.equal(await trail.isVisible(), false);
+  await page.waitForTimeout(1500);
+  // Shift can be held before steering, or pressed partway through flight.
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("Space");
+  await trail.waitFor();
+  await shots.nth(1).waitFor();
+  await page.waitForTimeout(275);
+  assert(await trail.evaluate(c => {
+    const pixels = c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+    let blue = 0;
+    for (let i=0; i<pixels.length; i+=4) {
+      if (pixels[i+2] > pixels[i]+60 && pixels[i+3] > 60) blue++;
+    }
+    return blue > 100;
+  }));
+  assert.equal(await page.evaluate(() => pageSpaces), 1);
+  await page.screenshot({ path: path.join(results, "boost.png") });
+  await page.keyboard.down("ArrowUp");
+  await page.waitForFunction(() => {
+    const root = Array.from(document.querySelectorAll("div")).find(el => el.shadowRoot).shadowRoot;
+    return Array.from(root.querySelectorAll(".pulse")).some(node => {
+      const m = new DOMMatrix(node.style.transform);
+      return Math.abs(m.a-Math.SQRT1_2) < .001 && Math.abs(m.b+Math.SQRT1_2) < .001;
+    });
+  });
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.up("ArrowUp");
+  // Keeping Shift and Space held after steering ends must not keep firing.
+  await page.mouse.move(400, 400);
+  await trail.waitFor({ state:"hidden" });
+  await shots.first().waitFor({state:"detached"});
+  assert.equal(await shots.count(), 0);
+  await page.keyboard.up("Space");
+  await page.keyboard.up("ShiftLeft");
+  await page.keyboard.down("ArrowLeft");
+  await page.keyboard.down("ShiftRight");
+  await page.waitForTimeout(160);
+  assert.equal(await trail.isVisible(), false);
+  await page.keyboard.up("ShiftRight");
+  await page.keyboard.press("Space");
+  assert.equal(await shots.count(), 1);
+  await page.keyboard.down("ShiftLeft");
+  await trail.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".ship,.pulse,.boost").count(), 0);
+  await page.keyboard.up("ArrowLeft");
+  await page.keyboard.up("ShiftLeft");
 });
 
 test("Chrome New Tab offers a separate flight with the unmodified extension", async t => {
@@ -207,7 +284,7 @@ test("standalone preview, frame timing and idle stop", async t => {
       window.requestAnimationFrame = f => queue.push(f);
       performance.now = () => now;
       await cursorProbe.start(cursorProbeAsset);
-      const c = [...document.querySelectorAll("div")].find(el => el.shadowRoot).shadowRoot.querySelector("canvas");
+      const c = [...document.querySelectorAll("div")].find(el => el.shadowRoot).shadowRoot.querySelector(".ship");
       const pos = () => { const m = new DOMMatrix(c.style.transform); return [m.e,m.f]; };
       let [x,y] = pos(), distance = 0;
       for(let i = 1; i <= 3*hz; i++) {
@@ -217,15 +294,41 @@ test("standalone preview, frame timing and idle stop", async t => {
         if (i <= hz/2) distance += Math.hypot(a-x,b-y);
         x = a; y = b;
       }
+      const idle = { x, y, draws, pending: queue.length };
+      const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, {
+        key: code === "ShiftLeft" ? "Shift" : code, code, cancelable:true
+      }));
+      const advance = seconds => {
+        const start = now;
+        for (let i = 1; i <= seconds*hz; i++) {
+          now = start + i*1000/hz;
+          queue.splice(0).forEach(cb => cb(now));
+        }
+      };
+      key("keydown", "ArrowRight");
+      advance(.5);
+      const normal = pos()[0];
+      key("keydown", "ShiftLeft");
+      advance(.5);
+      const boosted = pos()[0];
+      key("keyup", "ShiftLeft");
+      advance(.5);
+      const resumed = pos()[0];
+      key("keyup", "ArrowRight");
+      advance(2);
+      const stopped = queue.length;
       cursorProbe.stop();
       delete performance.now;
       window.requestAnimationFrame = frame;
       globalThis.createShip = original;
-      return { hz, distance, x, y, draws, pending: queue.length };
+      return { hz, distance, ...idle, boostTravel: boosted-normal, resumedTravel: resumed-boosted, stopped };
     }, hz);
     console.log(report);
     assert(Math.abs(report.distance-105) < .02);
     assert.deepEqual([report.x, report.y, report.pending], [550,310,0]);
     assert(report.draws < 80);
+    assert(Math.abs(report.boostTravel-210) < .02);
+    assert(Math.abs(report.resumedTravel-105) < .02);
+    assert.equal(report.stopped, 0);
   }
 });
