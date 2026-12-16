@@ -36,8 +36,8 @@ globalThis.cursorProbe = (() => {
     let masked;
     function restore() {
       if (!masked) return;
-      const {el, value, priority, hadStyle} = masked;
-      if (el.style.cursor === "none" && el.style.getPropertyPriority("cursor") === "important") {
+      const {el, value, priority, hadStyle, applied} = masked;
+      if (el.style.cursor === applied && el.style.getPropertyPriority("cursor") === "important") {
         // Let Chrome synchronize the lazily serialized attribute first.
         if (!hadStyle && el.style.length === 1 && el.hasAttribute("style")) el.removeAttribute("style");
         else el.style.setProperty("cursor", value, priority);
@@ -45,21 +45,21 @@ globalThis.cursorProbe = (() => {
       masked = null;
     }
     signal.addEventListener("abort", restore);
-    return (el, x, y, atMouse) => {
-      if (masked && (masked.el !== el || el.style.cursor !== "none")) restore();
+    return (el, x, y, atMouse, applied = "none") => {
+      if (masked && (masked.el !== el || masked.applied !== applied || el.style.cursor !== applied)) restore();
       if (!el?.style) return false;
       const cursor = masked?.cursor ?? getComputedStyle(el).cursor.split(",").at(-1).trim();
-      if (atMouse && (["pointer","grab","grabbing","text","vertical-text"].includes(cursor) ||
+      if (applied === "none" && atMouse && (["pointer","grab","grabbing","text","vertical-text"].includes(cursor) ||
           (cursor === "auto" && (el.closest("a[href],area[href]") || textAt(el,x,y))))) {
         restore();
         return true;
       }
       if (!masked) {
-        masked = {el, cursor, value:el.style.cursor, priority:el.style.getPropertyPriority("cursor"),
+        masked = {el, cursor, applied, value:el.style.cursor, priority:el.style.getPropertyPriority("cursor"),
           hadStyle:el.hasAttribute("style")};
-        el.style.setProperty("cursor", "none", "important");
+        el.style.setProperty("cursor", applied, "important");
       }
-      return false;
+      return applied !== "none";
     };
   }
 
@@ -185,7 +185,79 @@ globalThis.cursorProbe = (() => {
       return true;
     };
   }
-  function createFlightHud(root, initial, signal, reduced) {
+  // Remember the bar's position as a fraction of the space it can travel.
+  // Transient cards grow away from the bar without changing its anchor.
+  let previewPosition;
+  function positionHud(hud, meter, cards, saved, storage) {
+    const pad = 15;
+    let pos = saved || {x:0, y:1}, left, top, width, height, rangeX, rangeY, pinned;
+    let cardWidth = 0, cardHeight = 0;
+    function measureCards() {
+      cardWidth = cards.offsetWidth;
+      cardHeight = cards.offsetHeight;
+      layout();
+    }
+    function layout() {
+      left = Math.round(pos.x*rangeX) + pad;
+      top = Math.round(pos.y*rangeY) + pad;
+      hud.style.transform = "translate3d("+left+"px,"+top+"px,0)";
+      if (pinned) return;
+      const below = top < cardHeight+pad+8 && top < innerHeight/2;
+      cards.classList.toggle("below", below);
+      cards.style.left = Math.min(0,rangeX+width-left+pad-cardWidth)+"px";
+    }
+    function resize() {
+      width = meter.offsetWidth;
+      height = meter.offsetHeight;
+      rangeX = Math.max(0,hud.parentNode.host.clientWidth-2*pad-width);
+      rangeY = Math.max(0,hud.parentNode.host.clientHeight-2*pad-height);
+      measureCards();
+    }
+    function hit(x, y) {
+      if (x >= left && x < left+width && y >= top && y < top+height) return meter;
+      if (!cardHeight) return;
+      for (const card of cards.children) {
+        if (card.hidden) continue;
+        const r = card.getBoundingClientRect();
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return card;
+      }
+    }
+    return {
+      resize, measureCards, hit,
+      get left() { return left; },
+      get top() { return top; },
+      sync(value) {
+        if (!hud.classList.contains("moving") && Number.isFinite(value?.x) && Number.isFinite(value.y)) {
+          pos = value;
+          layout();
+        }
+      },
+      move(x, y, target) {
+        if (!hud.classList.contains("moving")) {
+          hud.classList.add("moving");
+          // Keep the grabbed card under the pointer even when crossing the screen midpoint.
+          if (target !== meter) {
+            const r = cards.getBoundingClientRect();
+            pinned = {x: left-r.left, y: top-r.top,
+              right:r.right-left-width, bottom:r.bottom-top-height};
+          }
+        }
+        const ratio = (n, size, before = 0, after = 0) => size ?
+          clamp(n-pad, Math.min(size,Math.max(0,before)), size-Math.max(0,after))/size : 0;
+        pos = {x:ratio(x,rangeX,pinned?.x,pinned?.right), y:ratio(y,rangeY,pinned?.y,pinned?.bottom)};
+        layout();
+      },
+      drop() {
+        pinned = null;
+        hud.classList.remove("moving");
+        layout();
+        if (storage) storage.local.set({hudPosition:pos}).catch(() => {});
+        else previewPosition = pos;
+      }
+    };
+  }
+
+  function createFlightHud(root, initial, signal, reduced, saved, storage) {
     const hud = document.createElement("div");
     hud.className = "flight-hud";
     const add = (parent, tag, name) => {
@@ -194,8 +266,9 @@ globalThis.cursorProbe = (() => {
       parent.append(node);
       return node;
     };
-    const medal = add(hud, "div", "medal");
-    const panel = add(hud, "div", "unlock");
+    const cards = add(hud, "div", "notifications");
+    const medal = add(cards, "div", "medal");
+    const panel = add(cards, "div", "unlock");
     const badge = add(panel, "div", "badge");
     const portrait = add(badge, "img", "portrait");
     const copy = add(panel, "div", "award");
@@ -203,6 +276,8 @@ globalThis.cursorProbe = (() => {
     const hull = add(copy, "strong", "hull");
     add(copy, "div", "subtitle").textContent = "Ship unlocked";
     const meter = add(hud, "div", "level-bar");
+    const grip = add(meter, "div", "grip");
+    grip.title = "Drag anywhere on the level bar or unlock card to move it";
     const row = add(meter, "div", "rank");
     const level = add(row, "b", "level");
     const nextShip = add(row, "span", "next-ship");
@@ -210,6 +285,7 @@ globalThis.cursorProbe = (() => {
     const fill = add(add(meter, "div", "track"), "div", "fill");
     medal.hidden = panel.hidden = true;
     root.append(hud);
+    const position = positionHud(hud, meter, cards, saved, storage);
 
     let flown = initial || 0, rank = pilotRank({distance:flown});
     let next = pilotRanks[rank.level], lastStep = -1, medalTimer, unlockTimer;
@@ -229,6 +305,7 @@ globalThis.cursorProbe = (() => {
       lastStep = step;
     }
     paint();
+    position.resize();
 
     function advance(amount) {
       flown += amount;
@@ -261,24 +338,26 @@ globalThis.cursorProbe = (() => {
         }
       }
       clearTimeout(unlockTimer);
-      unlockTimer = setTimeout(() => { panel.hidden = true; }, 4800);
+      unlockTimer = setTimeout(() => { panel.hidden = true; position.measureCards(); }, 4800);
     }
     signal.addEventListener("abort", () => {
       clearTimeout(medalTimer);
       clearTimeout(unlockTimer);
     });
     return {
-      advance,
+      advance, position, grip,
       sync(distance) {
         if (distance > flown) advance(distance-flown);
       },
       announce({unlocked, levelUp}) {
         if (levelUp) celebrate(levelUp);
-        if (!unlocked.length) return;
-        medal.textContent = "★ " + unlocked.join(" · ");
-        medal.hidden = false;
-        clearTimeout(medalTimer);
-        medalTimer = setTimeout(() => { medal.hidden = true; }, 2600);
+        if (unlocked.length) {
+          medal.textContent = "★ " + unlocked.join(" · ");
+          medal.hidden = false;
+          clearTimeout(medalTimer);
+          medalTimer = setTimeout(() => { medal.hidden = true; position.measureCards(); }, 2600);
+        }
+        if (levelUp || unlocked.length) position.measureCards();
       }
     };
   }
@@ -312,15 +391,25 @@ globalThis.cursorProbe = (() => {
         to { filter:drop-shadow(0 1px 5px #4affb6a0) brightness(1.13) }
       }
       .ship.asleep, .wing.asleep { filter:brightness(.52) saturate(.6) drop-shadow(0 2px 3px #100a26aa) }
-      .flight-hud { left:auto; top:auto; bottom:15px; right:15px; display:flex;
-        flex-direction:column; align-items:flex-end; gap:8px; color:#f8f6ff;
+      .flight-hud { color:#f8f6ff;
         font:500 12px/1.2 "Segoe UI",sans-serif; letter-spacing:normal; text-align:left;
-        direction:ltr; writing-mode:horizontal-tb; z-index:-1 }
+        direction:ltr; writing-mode:horizontal-tb; z-index:1 }
       .flight-hud * { position:static; box-sizing:border-box }
+      .flight-hud .notifications { position:absolute; top:auto; bottom:calc(100% + 8px); width:max-content;
+        display:flex; flex-direction:column; align-items:flex-start; gap:8px }
+      .notifications.below { top:calc(100% + 8px); bottom:auto; flex-direction:column-reverse }
       .flight-hud [hidden] { display:none }
       .level-bar,.unlock { background:linear-gradient(115deg,#231e3af7,#0c1024f7);
         border:1px solid #7663a2; border-radius:10px; box-shadow:0 3px 14px #03041948,inset 0 1px #ffffff12 }
-      .level-bar { width:min(184px,calc(100vw - 30px)); padding:7px 10px 8px }
+      .level-bar { width:min(204px,calc(100vw - 30px)); padding:7px 10px 8px 31px }
+      .flight-hud .grip { position:absolute; inset:0 auto 0 0; width:23px; border-radius:10px 0 0 10px;
+        background:linear-gradient(135deg,#394569,#222844); border-right:1px solid #786fa666;
+        pointer-events:auto; cursor:grab; display:grid; place-items:center }
+      .grip::before { content:""; width:12px; height:18px;
+        background:radial-gradient(circle,#9defff 1.35px,transparent 1.65px) 0 0/6px 6px }
+      .grip:hover,.moving .grip { background:#175874 }
+      .moving .grip { cursor:grabbing }
+      .moving .level-bar { border-color:#80eaff; box-shadow:0 0 14px #6abfff66 }
       .rank { display:flex; align-items:center; gap:7px; font-size:11px; white-space:nowrap }
       .level,.percent,.headline { font:700 12px/15px Consolas,monospace; color:#ffda82 }
       .level::before { content:""; display:inline-block; margin-right:6px; width:10px; height:10px;
@@ -350,7 +439,7 @@ globalThis.cursorProbe = (() => {
       @media (prefers-reduced-motion:no-preference) {
         .unlock { animation:reveal .36s ease-out,fade-out .35s 4.45s both }
         .unlock .badge { animation:emerge .55s cubic-bezier(.2,.8,.4,1.45) }
-        .unlock:not([hidden]) + .level-bar { animation:shine .9s ease-out }
+        .notifications:has(.unlock:not([hidden])) + .level-bar { animation:shine .9s ease-out }
       }
       @keyframes reveal { from { transform:translateY(12px); opacity:0 } }
       @keyframes emerge { from { transform:scale(.4) rotate(-26deg) } }
@@ -425,14 +514,15 @@ globalThis.cursorProbe = (() => {
     let draw;
     try {
       draw = await createShip(ship, asset, ports);
-      if (storage) options = await storage.local.get({ speed, explore, wingmen, arrowsOnly:false, totals:{} });
+      if (storage) options = await storage.local.get({ speed, explore, wingmen, arrowsOnly:false, totals:{}, hudPosition:null });
     } catch (error) {
       if (!signal.aborted) stop();
       throw error;
     }
     if (signal.aborted) return null;
-    const hud = createFlightHud(root, (options.totals || flightBook.totals).distance, signal, reduced);
     document.documentElement.append(host);
+    const hud = createFlightHud(root, (options.totals || flightBook.totals).distance, signal, reduced,
+      storage ? options.hudPosition : previewPosition, storage);
     const keys = new Set();
     let arrowsOnly = options.arrowsOnly === true;
     let leftShift = false, spaceCaptured = false, firing = false, nextShot = 0;
@@ -656,7 +746,7 @@ globalThis.cursorProbe = (() => {
       later(3100, wander);
     }
     function rest() {
-      if (timer || arrowsOnly || !explore || document.hidden || petAt !== null) return;
+      if (timer || grab || arrowsOnly || !explore || document.hidden || petAt !== null) return;
       if (!trip) later(10000, patrol);
       else if (trip.nap) {
         sleeping = true;
@@ -726,6 +816,7 @@ globalThis.cursorProbe = (() => {
         if (area === "local" && updates.totals) {
           hud.sync((updates.totals.newValue?.distance || 0) + (delta.distance || 0));
         }
+        if (area === "local" && updates.hudPosition) hud.position.sync(updates.hudPosition.newValue);
         if (area === "local") controller.configure({
           speed:updates.speed?.newValue, explore:updates.explore?.newValue,
           wingmen:updates.wingmen?.newValue, arrowsOnly:updates.arrowsOnly?.newValue
@@ -884,14 +975,16 @@ globalThis.cursorProbe = (() => {
       const aimX = arrowsOnly ? cursorX : x, aimY = arrowsOnly ? cursorY : y;
       const atMouse = aimX === cursorX && aimY === cursorY;
       if (cursorDirty || atMouse !== wasAtMouse || !!trip !== wandering) {
+        const grip = grab?.hudTarget ? "grabbing" :
+          !grab && hud.position.hit(cursorX,cursorY) ? "grab" : "none";
         nativeCursor = sight(trip || document.hidden || document.pointerLockElement ? null : hovered,
-          cursorX, cursorY, atMouse);
+          cursorX, cursorY, atMouse, grip);
         wasAtMouse = atMouse;
         wandering = !!trip;
         cursorDirty = false;
       }
       aim.classList.toggle("locked", locked);
-      aim.hidden = !!trip || nativeCursor;
+      aim.hidden = !!trip || nativeCursor || !!grab?.hudTarget;
       label.hidden = !locked || aim.hidden || petAt !== null;
       place(aim, aimX, aimY);
       place(label, inset(aimX, innerWidth, 65), aimY < 68 ? aimY+52 : aimY-52);
@@ -1028,27 +1121,37 @@ globalThis.cursorProbe = (() => {
     listen("pointerlockchange", () => { cursorDirty = true; wake(); });
     function endGrab() {
       if (!grab) return;
-      const {id, moving} = grab;
+      const {id, moving, hudTarget} = grab;
       grab = null;
       if (moving) {
         dropClick = id;
-        if (ship.hasPointerCapture(id)) ship.releasePointerCapture(id);
+        const capture = hudTarget ? hud.grip : ship;
+        if (capture.hasPointerCapture(id)) capture.releasePointerCapture(id);
+        if (hudTarget) hud.position.drop();
         mouseUntil = 0;
         scanned = false;
-        wake();
       }
+      if (hudTarget) {
+        hovered = root.elementFromPoint(cursorX,cursorY) || document.elementFromPoint(cursorX,cursorY);
+        cursorDirty = true;
+      }
+      wake();
     }
     function drag(e) {
       if (!grab.moving) {
         // Small tremors on a normal click must still reach the website.
         if (Math.hypot(cursorX-grab.startX, cursorY-grab.startY) < 4) return;
         grab.moving = true;
-        if (e.type === "pointermove") ship.setPointerCapture(grab.id);
+        if (e.type === "pointermove") (grab.hudTarget ? hud.grip : ship).setPointerCapture(grab.id);
       }
       // Preserve the grab offset. Repositioning is not powered flight, so
       // don't add a trail, flight credit or edge scrolling during a drag.
-      x = sx = inset(cursorX-grab.offsetX, innerWidth, EDGE);
-      y = sy = inset(cursorY-grab.offsetY, innerHeight, EDGE);
+      if (grab.hudTarget) {
+        hud.position.move(cursorX-grab.offsetX, cursorY-grab.offsetY, grab.hudTarget);
+      } else {
+        x = sx = inset(cursorX-grab.offsetX, innerWidth, EDGE);
+        y = sy = inset(cursorY-grab.offsetY, innerHeight, EDGE);
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       wake();
@@ -1056,15 +1159,17 @@ globalThis.cursorProbe = (() => {
     listen("pointerdown", e => {
       if (e.pointerType !== "mouse") return;
       dropClick = null;
-      if (!arrowsOnly) { manual(); wake(); return; }
+      if (!arrowsOnly) manual();
       if (document.pointerLockElement) return;
       trackCursor(e);
       scanned = false;
       wake();
-      if (e.button !== 0 || keys.size || e.altKey || e.ctrlKey || e.metaKey ||
-          Math.hypot(cursorX-sx,cursorY-sy) > 26) return;
+      if (e.button !== 0 || keys.size || e.altKey || e.ctrlKey || e.metaKey) return;
+      const hudTarget = hud.position.hit(cursorX,cursorY);
+      if (!hudTarget && (!arrowsOnly || Math.hypot(cursorX-sx,cursorY-sy) > 26)) return;
       grab = {id:e.pointerId, startX:cursorX, startY:cursorY,
-        offsetX:cursorX-sx, offsetY:cursorY-sy, moving:false};
+        offsetX:cursorX-(hudTarget ? hud.position.left : sx),
+        offsetY:cursorY-(hudTarget ? hud.position.top : sy), hudTarget, moving:false};
     });
     for (const type of ["dragstart","selectstart"]) {
       listen(type, e => { if (grab) e.preventDefault(); });
@@ -1072,12 +1177,10 @@ globalThis.cursorProbe = (() => {
     listen("pointermove", e => {
       if (e.pointerType !== "mouse" || document.pointerLockElement) return;
       trackCursor(e);
-      if (arrowsOnly) {
-        if (grab?.id === e.pointerId) {
-          if (e.buttons & 1) drag(e);
-          else endGrab();
-        }
-      } else {
+      if (grab?.id === e.pointerId) {
+        if (e.buttons & 1) drag(e);
+        else endGrab();
+      } else if (!arrowsOnly) {
         if (keys.size || (!trip && cursorX === x && cursorY === y)) return;
         manual();
         x = cursorX;
@@ -1088,15 +1191,14 @@ globalThis.cursorProbe = (() => {
       wake();
     });
     listen("pointerup", e => {
-      if (!arrowsOnly) { wake(); return; }
-      if (e.pointerId !== grab?.id) return;
+      if (e.pointerId !== grab?.id) { wake(); return; }
       trackCursor(e);
       drag(e);
       endGrab();
     });
     listen("pointercancel", e => { if (e.pointerId === grab?.id) endGrab(); });
     listen("lostpointercapture", e => {
-      if (e.pointerId === grab?.id && e.composedPath()[0] === ship) endGrab();
+      if (e.pointerId === grab?.id && e.composedPath()[0] === (grab.hudTarget ? hud.grip : ship)) endGrab();
     });
     listen("keydown", e => {
       if (trip && arrows.includes(e.key) && !editing(e)) {
@@ -1194,6 +1296,7 @@ globalThis.cursorProbe = (() => {
       manual(); save(); last = performance.now(); release();
     });
     listen("resize", () => {
+      hud.position.resize();
       cursorX = clamp(cursorX, 0, innerWidth-1);
       cursorY = clamp(cursorY, 0, innerHeight-1);
       manual(); steer(0); scanned = false; wake();

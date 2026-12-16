@@ -375,7 +375,7 @@ test("pilot levels carry over, gate previews and unlock only base hulls", async 
   assert.equal(await page.evaluate(() => cursorProbe.active()),"fighter");
 });
 
-test("live level bar, one unlock on crossing, click-through, max level and cleanup", async t => {
+test("live level bar, dragging, one unlock on crossing, click-through, max level and cleanup", async t => {
   const context = await chromium.launchPersistentContext("", {
     ...browserOptions, headless:true, ignoreDefaultArgs:["--disable-extensions"],
     args:["--disable-extensions-except="+source, "--load-extension="+source],
@@ -393,7 +393,7 @@ test("live level bar, one unlock on crossing, click-through, max level and clean
   const bar = page.locator(".level-bar"), panel = page.locator(".unlock");
   await bar.waitFor();
   const box = await bar.boundingBox();
-  assert.equal(box.x+box.width,1085);
+  assert.equal(box.x,15);
   assert.equal(box.y+box.height,685);
   assert.equal(await bar.locator(".percent").textContent(),"98%");
   assert(await panel.isHidden());
@@ -408,18 +408,50 @@ test("live level bar, one unlock on crossing, click-through, max level and clean
   await panel.locator("img").evaluate(el => el.decode());
   assert((await panel.locator(".spark").count()) > 0);
   await page.waitForTimeout(365);
-  await page.screenshot({path:path.join(results,"level-up.png"),clip:{x:720,y:435,width:380,height:265}});
+  await page.setViewportSize({width:1100,height:1200});
+  await page.waitForFunction(() => innerHeight === 1200);
+  await page.screenshot({path:path.join(results,"level-up.png"),clip:{x:0,y:935,width:380,height:265}});
+  await page.setViewportSize({width:1100,height:700});
+  await page.waitForFunction(() => innerHeight === 700);
   await page.evaluate(() => {
     const target = document.createElement("button");
-    target.style.cssText="position:fixed;bottom:0;right:0;width:300px;height:200px";
+    target.style.cssText="position:fixed;bottom:0;left:0;width:300px;height:200px";
     target.onclick = () => window.hudClicks++;
     window.hudClicks = 0;
     document.body.append(target);
   });
-  await page.mouse.click(1010,665);
-  await page.mouse.click(1030,605);
+  await page.mouse.click(110,665);
+  await page.mouse.click(103,605);
+  assert.equal(await page.evaluate(() => window.hudClicks),2);
+  const dragBy = async (x,y,dx,dy) => {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:6});
+    await page.mouse.up();
+  };
+  const dragCenter = async (target,dx,dy) => {
+    const r = await target.boundingBox();
+    await dragBy(Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2),dx,dy);
+  };
+  const pilot = await page.locator(".ship").boundingBox();
+  await dragCenter(panel,340,-155);
+  assert.deepEqual(await bar.boundingBox(),{...box,x:355,y:box.y-155});
+  await dragCenter(bar,-100,-50);
+  assert.deepEqual(await bar.boundingBox(),{...box,x:255,y:box.y-205});
+  await dragCenter(bar.locator(".grip"),720,-455);
+  const corner = await bar.boundingBox();
+  assert.equal(corner.x+corner.width,1085);
+  assert.equal(corner.y,15);
+  const below = await panel.boundingBox();
+  assert(below.y>corner.y+corner.height && below.x+below.width<=1085);
+  assert.deepEqual(await page.locator(".ship").boundingBox(),pilot);
   assert.equal(await page.evaluate(() => window.hudClicks),2);
   await panel.waitFor({state:"hidden",timeout:6000});
+  assert.deepEqual(await bar.boundingBox(),corner);
+  await page.setViewportSize({width:640,height:420});
+  const small = await bar.boundingBox();
+  assert.equal(small.x+small.width,625);
+  assert.equal(small.y,15);
   assert.equal(await panel.locator(".spark").count(),0);
   await setDistance(549998);
   await bar.locator(".level").filter({hasText:"LV 10"}).waitFor();
@@ -427,6 +459,7 @@ test("live level bar, one unlock on crossing, click-through, max level and clean
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.reload();
   await bar.waitFor();
+  assert.deepEqual(await bar.boundingBox(),small);
   await page.keyboard.press("ArrowRight");
   await panel.waitFor();
   assert.equal(await panel.locator(".hull").textContent(),"Titan");
@@ -440,6 +473,17 @@ test("live level bar, one unlock on crossing, click-through, max level and clean
   await bar.waitFor();
   assert.equal(await bar.locator(".percent").textContent(),"MAX");
   assert(await panel.isHidden());
+  // Follow mode also accepts the whole bar, without starting a ship drag.
+  await page.click("#follow");
+  await page.mouse.move(535,35);
+  await page.waitForFunction(() => getComputedStyle(document.elementFromPoint(535,35)).cursor === "grab");
+  await dragCenter(bar,-180,135);
+  assert.deepEqual(await bar.boundingBox(),{...small,x:small.x-180,y:small.y+135});
+  await page.mouse.move(560,210);
+  await page.locator(".aim").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".flight-hud").count(),0);
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.elementFromPoint(535,35)).cursor),"grab");
 });
 
 test("skin previews stay local and Buy opens one available skin in the CEC cart", async t => {
@@ -705,10 +749,10 @@ test("Explore aims with the mouse while arrow flight and dragging move the ship 
   await page.keyboard.up("ArrowRight");
   await page.keyboard.up("Space");
   await page.keyboard.up("ShiftLeft");
-  await page.mouse.move(15,680);
+  await page.mouse.move(10,680);
   await page.clock.runFor(1500);
   assert.deepEqual(await center(),end);
-  assert.deepEqual(await center(".aim"),[15,680]);
+  assert.deepEqual(await center(".aim"),[10,680]);
   assert(await page.locator(".label").isVisible());
   await page.clock.fastForward(20000);
   await page.clock.runFor(500);

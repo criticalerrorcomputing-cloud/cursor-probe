@@ -10,7 +10,7 @@ When you open the hangar or use its shortcut, Chrome grants access to the curren
 
 ## Stored on your device
 
-The `storage` permission saves the selected ship, flight controls, verified skin files and aggregate counters such as distance and time flown in your Chrome profile. Levels and achievements use those counters. The extension does not sync them to a server. Removing the extension clears this local data. Keep a separate copy of any purchased files to reinstall them.
+The `storage` permission saves the selected ship, flight controls, level bar placement, verified skin files and aggregate counters such as distance and time flown in your Chrome profile. Levels and achievements use those counters. The extension does not sync them to a server. Removing the extension clears this local data. Keep a separate copy of any purchased files to reinstall them.
 
 ## Optional purchases
 
