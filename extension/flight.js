@@ -1861,17 +1861,21 @@ function breakPiece(a,side){
  node.style.clipPath='polygon('+(side<0?'0 0, '+seam+', 0 100%':'100% 0, '+seam+', 100% 100%')+')'
  node.classList.add('ivShard')
  debris.append(node)
- return {...src,node,scale:src.liveScale||src.scale}
+ return {...src,node,startScale:pieceScale(a)}
 }
-function flyPiece(a){
+// Collisions and drawing use the same size, even between rendered frames.
+function pieceScale(a){
  const p=a.part
  const t=limit(a.age/.98,0,1),k=t*t*(3-2*t)
- const scale=a.fragment?p.scale*(1-.25*k):1+(p.scale-1)*k
- p.liveScale=scale
+ const start=p.startScale??1,end=p.scale*(a.fragment?.75:1)
+ return start+(end-start)*k
+}
+function flyPiece(a){
+ const p=a.part,t=limit(a.age/.98,0,1),scale=pieceScale(a)
  const angle=a.angle,x=a.x-p.w/2,y=a.y-p.h/2
  const offset=a.fragment?-a.fragment*p.w*.25:0
  p.node.style.transform='translate3d('+x+'px,'+y+'px,0) rotate('+angle+'rad) scale('+scale+') translateX('+offset+'px)'
- if(t<1)p.node.style.opacity=String(.56+.44*k)
+ if(t<1)p.node.style.opacity=String(.56+.44*t*t*(3-2*t))
  else if(p.node.style.opacity!=='1')p.node.style.opacity='1'
  if(!a.fragment&&t<1&&!reduced){
   ctx.globalAlpha=(1-t)*.85
@@ -1883,28 +1887,62 @@ function flyPiece(a){
   ctx.globalAlpha=1
  }
 }
-// Test shots against the rotating word or image rather than a circle in empty space.
-function touches(a,x,y,margin){
- if(a.boss&&a.age<a.intro)return false
- if(a.facet){
-  const dx=x-a.x,dy=y-a.y,c=Math.cos(a.angle),s=Math.sin(a.angle)
-  const scale=facetScale(a),u=(dx*c+dy*s)/scale,v=(dy*c-dx*s)/scale
-  const pts=a.facet.points
-  let positive=false,negative=false
-  for(let i=0;i<3;i++){
-   const [ax,ay]=pts[i],[bx,by]=pts[(i+1)%3]
-   const ex=(bx-ax)*W,ey=(by-ay)*H
-   const cross=ex*(v-(ay-a.facet.v)*H)-ey*(u-(ax-a.facet.u)*W)
-   const pad=margin*Math.hypot(ex,ey)/scale
-   if(cross>pad)positive=true
-   if(cross< -pad)negative=true
-  }
-  return !(positive&&negative)
+// A shot gets its full glow plus a little extra on broken pieces. Only the
+// pilot's central hull takes damage. Antennae and warning rings are safe.
+const pilotCore=()=>radius*.45
+const chargeCore=.62
+
+// First contact along a single simulation step, as a fraction from 0 to 1.
+function circleContact(x,y,dx,dy,r){
+ const outside=x*x+y*y-r*r
+ if(outside<=0)return 0
+ const toward=-(x*dx+y*dy)
+ if(toward<=0)return Infinity
+ const det=toward*toward-(dx*dx+dy*dy)*outside
+ if(det<0)return Infinity
+ const t=outside/(toward+Math.sqrt(det))
+ return t<=1?t:Infinity
+}
+// Sweep the pulse against the edges and rounded corners of a convex piece.
+// Testing just the closest point to its center misses the tips of thin words.
+function polygonContact(x,y,dx,dy,points,pad){
+ let first=Infinity,inside=true
+ for(let i=0;i<points.length;i++){
+  const [ax,ay]=points[i],[bx,by]=points[(i+1)%points.length]
+  const ex=bx-ax,ey=by-ay,len2=ex*ex+ey*ey
+  const u=x-ax,v=y-ay
+  const cross=ex*v-ey*u
+  if(cross<0)inside=false
+  first=Math.min(first,circleContact(u,v,dx,dy,pad))
+  if(first===0)return 0
+  if(cross>0)continue
+  const gap=-cross-pad*Math.sqrt(len2),speed=ex*dy-ey*dx
+  if(gap>0&&speed<=0)continue
+  const t=gap<=0?0:gap/speed
+  if(t>1||t>=first)continue
+  const along=(u+dx*t)*ex+(v+dy*t)*ey
+  if(along>=0&&along<=len2)first=t
  }
- if(!a.part)return Math.hypot(x-a.x,y-a.y)<a.r+margin
- const p=a.part,scale=p.liveScale||1
- const dx=x-a.x,dy=y-a.y,c=Math.cos(a.angle),s=Math.sin(a.angle)
- return Math.abs(dx*c+dy*s)<p.w*scale*(a.fragment?.25:.5)+margin&&Math.abs(dy*c-dx*s)<p.h*scale*.5+margin
+ return inside?0:first
+}
+function contact(a,x,y,dx,dy,shot){
+ if(a.boss&&a.age<a.intro)return Infinity
+ const pad=shot?(small?9:11)+(a.fragment?3:0):pilotCore()
+ if(!a.part&&!a.facet){
+  const size=shot?1:a.boss?chargeCore:.87
+  return circleContact(x,y,dx,dy,a.r*size+pad)
+ }
+ const c=Math.cos(a.angle),s=Math.sin(a.angle)
+ const u=x*c+y*s,v=y*c-x*s,du=dx*c+dy*s,dv=dy*c-dx*s
+ if(a.facet){
+  const f=a.facet,k=facetScale(a)*(shot?1:.9)
+  const vertices=f.points.map(([px,py])=>[(px-f.u)*W*k,(py-f.v)*H*k])
+  return polygonContact(u,v,du,dv,vertices,pad)
+ }
+ const p=a.part,k=pieceScale(a)*(shot?1:.88)
+ const w=p.w*k*(a.fragment?.25:.5),h=p.h*k*.5
+ if(Math.abs(u)>w+pad+Math.abs(du)||Math.abs(v)>h+pad+Math.abs(dv))return Infinity
+ return polygonContact(u,v,du,dv,[[-w,-h],[w,-h],[w,h],[-w,h]],pad)
 }
 
 // One persistent break layer behind the moving objects. Each section leaves
@@ -2294,7 +2332,7 @@ function moveBolts(dt){
   const p=bolts[i]
   p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt
   if(p.life<=0||p.x<0||p.x>W||p.y<topEdge||p.y>bottomEdge){bolts.splice(i,1);continue}
-  if(Math.hypot(p.x-P.x,p.y-P.y)<radius*.76+5){
+  if(Math.hypot(p.x-P.x,p.y-P.y)<pilotCore()+5){
    bolts.splice(i,1);damagePilot()
    if(!health)return
   }
@@ -2319,7 +2357,7 @@ function paintBoss(b){
  if(b.target&&!b.charging&&!b.contacted){
   const tx=b.target.u*W,ty=topEdge+b.target.v*(bottomEdge-topEdge)
   ctx.setLineDash([7,7]);line(x,y,tx,ty,'#ff527f',1.6);ctx.setLineDash([])
-  ring(tx,ty,r*.88,'#ff527f',2)
+  ring(tx,ty,r*chargeCore,'#ff527f',2)
   ring(tx,ty,7,'#ffd5e0',1.5)
  }
  for(const angle of b.aims){
@@ -2418,7 +2456,7 @@ function bossCaption(b){
   for(const side of [-1,1]){
    const b=dir+side*1.08
    const part=a.part&&breakPiece(a,side)
-   const offset=part?part.w*part.scale*.25*side:0
+   const offset=part?part.w*part.startScale*.25*side:0
    rocks.push({...a,part,logo:false,hp:1,maxHp:1,x:a.x+Math.cos(a.angle)*offset,y:a.y+Math.sin(a.angle)*offset,r:Math.min(a.r*.55,small?21:32),fragment:side,age:0,v:a.v*1.3,vx:Math.cos(b)*a.v*1.85,vy:Math.sin(b)*a.v*1.85,spin:side*2.6,angle:a.angle})
   }
  }
@@ -2430,12 +2468,12 @@ function bossCaption(b){
   const offset=radius*.9
   const vx=P.vx+d.x*v,vy=P.vy+d.y*v
   shots.push({x:wrapAxis(P.x+d.x*offset,0,W),y:wrapAxis(P.y+d.y*offset,topEdge,bottomEdge),
-   vx,vy,invSpeed2:1/(vx*vx+vy*vy),life:.94})
+   vx,vy,life:.94})
   nextShot=.16
  }
  const wrapAxis=(v,start,end)=>v<start?v+end-start:v>=end?v-end+start:v
  function shotHit(s,dt){
-  const span=bottomEdge-topEdge,inv=s.invSpeed2??1/(s.vx*s.vx+s.vy*s.vy)
+  const span=bottomEdge-topEdge
   // Sweep only the short distance travelled this step. Test the nearest
   // copy of each target so a wrap can never hit something in mid-screen.
   let first=-1,earliest=Infinity
@@ -2446,8 +2484,8 @@ function bossCaption(b){
    else if(a.x-x>W/2)x+=W
    if(y-a.y>span/2)y-=span
    else if(a.y-y>span/2)y+=span
-   const t=limit(((a.x-x)*s.vx+(a.y-y)*s.vy)*inv,0,dt)
-   if(t<earliest&&touches(a,x+s.vx*t,y+s.vy*t,2)){first=j;earliest=t}
+   const t=contact(a,x-a.x,y-a.y,s.vx*dt,s.vy*dt,true)
+   if(t<earliest){first=j;earliest=t}
   }
   return first
  }
@@ -2529,7 +2567,8 @@ function bossCaption(b){
   }
   for(let i=rocks.length-1;i>=0;i--){
    const a=rocks[i]
-   if(a.age<(a.near?1.1:a.facet||a.part?.7:.22)||invulnerable>0||!touches(a,P.x,P.y,radius*.72))continue
+   if(invulnerable>0||a.age<(a.near?1.1:a.facet?.74:a.part?.98:.22))continue
+   if(contact(a,P.x-a.x,P.y-a.y,0,0,false)!==0)continue
    if(a.boss){
     if(!a.charging||a.contacted)continue
     a.contacted=true

@@ -59,7 +59,9 @@ Launch a ship and click **Start Game** on the level bar. Raised controls, artwor
 | P | Pause or resume |
 | Esc | Leave the game and resume normal flight |
 
-Watch for the targeting line and move before the boss charges. Fight Destroyer, Titan, Cruiser, Dreadnaught and Battlecruiser in that order. Big Titan fires alternating rings and aimed volleys. Survive to break through the backdrop into endless mode. Scores and medals are for the current run. Normal flight progression resumes after you exit.
+Your shots count across the glow of each pulse, with a little extra reach against split fragments. You can hit a boss at its outer ring once combat begins. To dodge a charge, move the center of your ship clear of the marked circle. Your antennae and exhaust can pass through danger safely.
+
+Fight Destroyer, Titan, Cruiser, Dreadnaught and Battlecruiser in that order. Big Titan fires alternating rings and aimed volleys. Survive to break through the backdrop into endless mode. Scores and medals are for the current run. Normal flight progression resumes after you exit.
 
 The game builds pieces locally from the visible area when you start. It groups words into short phrases on dense pages and approximates complex artwork on the flying pieces. It skips forms, editable fields and embedded frames. The game restores the page on defeat or exit. No sign-in or additional Chrome permissions are needed.
 

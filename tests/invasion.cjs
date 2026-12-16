@@ -39,6 +39,48 @@ const simulate = `
   const run = seconds => {
    for(let i=0;i<Math.round(seconds*90);i++)step(1/90)
   }
+  if(cmd==='contacts'){
+   const word={age:2,angle:0,part:{w:110,h:12,scale:1}}
+   const broken={...word,fragment:1,part:{w:24,h:10,scale:1,startScale:1}}
+   const boss={boss:true,age:5,intro:4,r:70,charging:true}
+   const facet={age:2,angle:0,targetScale:1,facet:{u:0,v:0,
+    points:[[-20/W,-10/H],[20/W,-10/H],[0,20/H]]}}
+   const hits=(a,x,y,dx=0,dy=0)=>contact(a,x,y,dx,dy,true)<=1
+   const hurt=(a,x,y)=>contact(a,x,y,0,0,false)===0
+   const saved=rocks.splice(0)
+   // One pulse crosses two targets. The farther center has the nearer edge.
+   rocks.push({x:160,y:140,r:5},{...word,x:180,y:140})
+   const nearest=shotHit({x:90,y:140,vx:1100,vy:0},.09)
+   rocks.splice(0,2,{x:5,y:140,r:8},{x:W/2,y:140,r:10})
+   const wrapped=shotHit({x:W-16,y:140,vx:900,vy:0},.02)
+   rocks.splice(0,1)
+   const middle=shotHit({x:W-16,y:140,vx:900,vy:0},.02)
+   rocks.splice(0,1,...saved)
+   return {
+    thinWord:hits(word,30,14),clearMiss:!hits(word,0,20),
+    rotated:hits({...word,angle:Math.PI/2},14,30),
+    tip:hits(word,48,-24,24,24)&&!hits(word,54,-24,24,24),
+    split:hits(broken,0,15),splitMiss:!hits(broken,0,20),
+    triangle:hits(facet,0,-18)&&!hits(facet,24,20),
+    shrinking:pieceScale({...broken,age:0,part:{scale:.1,startScale:1}})===1&&
+     pieceScale({...broken,part:{scale:.1,startScale:1}})<.08,
+    ring:hits(boss,78,0)&&!hurt(boss,65,0),
+    intro:!hits({...boss,age:2},0,0),
+    center:hurt(boss,0,0)&&hurt(word,0,0),
+    safe:!hurt(word,0,17)&&!hurt(broken,13,13),
+    nearest:nearest===1,wrap:wrapped===0&&middle===-1
+   }
+  }
+  if(cmd==='bolts'){
+   invulnerable=0
+   const incoming=offset=>{bolts.push({x:P.x+offset,y:P.y,vx:0,vy:0,life:1});moveBolts(.01)}
+   incoming(radius*.70+5)
+   const graze=health
+   incoming(0)
+   const direct=health
+   incoming(0)
+   return [graze,direct,health]
+  }
   const hit = () => {
    const a=rocks[0]
    if(a){
@@ -150,6 +192,11 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  assert(flightState.stats.shots>0 && flightState.angle>-Math.PI/2 && flightState.thrust>0);
  for(const key of ["ArrowRight","ArrowUp","Shift","Space"])await page.keyboard.up(key);
  await sim("freeze");
+ const checkContacts=async()=>{
+  const checks=await sim("contacts");
+  for(const [name,passed] of Object.entries(checks))assert.equal(passed,true,name);
+ };
+ await checkContacts();
  await sim("page");
  await snap("page");
  const names=["Destroyer","Titan","Cruiser","Dreadnaught","Battlecruiser","Big Titan"];
@@ -243,6 +290,8 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  await ui.waitFor();
  await page.locator(".ivPiece").first().waitFor();
  await snap("small");
+ await checkContacts();
+ assert.deepEqual(await sim("bolts"),[3,2,2]);
  await invoke("toggle");
  assert.equal(await ui.count(),0);
  assert.equal(await page.locator(".flight-hud").count(),0);
