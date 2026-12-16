@@ -43,6 +43,26 @@ Tap an arrow for a four-pixel nudge or hold two to steer diagonally. Release to 
 
 On Chrome's built-in New Tab page and other protected pages, choose **Open flight preview**. Your selected ship launches in a separate tab. Your normal New Tab page stays in place.
 
+## Play Critical Error Invasion
+
+Launch a ship and click **Start Game** on the level bar. The visible page comes apart around you. Shoot the drifting pieces, then clear both halves of each one. A CEC PC flies in at the end of each wave, transforms and starts hunting your ship.
+
+![Page breakup, the Dreadnaught PC transforming and Big Titan in combat](invasion.png)
+
+| Control | Action |
+| --- | --- |
+| ← / → or A / D | Turn |
+| ↑ or W | Thrust, then coast on release |
+| ↓ or S | Brake |
+| Shift + thrust | Boost |
+| Space | Fire in the direction you're facing |
+| P | Pause or resume |
+| Esc | Leave the game and resume normal flight |
+
+Watch for the targeting line and move before the boss charges. Fight Destroyer, Titan, Cruiser, Dreadnaught and Battlecruiser in that order. Big Titan fires alternating rings and aimed volleys. Survive to break through the backdrop into endless mode. Scores and medals are for the current run. Normal flight progression resumes after you exit.
+
+The game builds pieces locally from the visible area when you start. It groups nearby details and uses stylized shards where it can't reproduce artwork. It skips forms, editable fields and embedded frames. The game restores the page on defeat or exit. No sign-in or additional Chrome permissions are needed.
+
 ## Update an unpacked installation
 
 Extract the latest [Cursor-Probe.zip](https://github.com/criticalerrorcomputing-cloud/cursor-probe/releases/latest/download/Cursor-Probe.zip) over the existing extension folder. Click **Reload extension** in the popup, then refresh your website. If upgrading from 0.2.0, use the circular reload arrow on the Cursor Probe card at `chrome://extensions` the first time.
@@ -108,15 +128,19 @@ With Node.js 22 or newer, run these from the repository root.
 ```sh
 npm install --no-save playwright
 npx playwright install chromium
-node --test tests/chrome.cjs
+node --test tests/chrome.cjs tests/invasion.cjs
 ```
 
 To use an existing Chrome for Testing installation, set `CHROME_PATH` to its executable. The tests launch a disposable headless profile. A test-only copy has permission to run on a simulated loopback page so the popup can launch without pressing a browser toolbar button. The distributed extension uses `activeTab`.
 
 The tests check wingmen, naps, petting, achievement persistence, cart links, ship switching, mouse and arrow steering, scrolling in nested panels and on the page, boost trails, firing, exact landing, click-through, keyboard focus, resizing, the New Tab preview and cleanup. Simulated 30, 60, 90 and 144 Hz frame schedules check shot alignment during turns, normal and boosted travel distances and zero pending animation frames at rest.
 
+The game checks also run the unmodified local preview and use a disposable test build to advance through all six transformations, boss combat, endless mode, replay and page restoration.
+
 ## Preparing models
 
 The optional offline converter requires the separate original CEC clean GLB files with embedded textures, or `titan-rigged.glb` for Titan. Install `three@0.183`, `three-mesh-bvh@0.9.15`, `sharp@0.34` and `meshoptimizer@1.0.1`. Run `node tools/pack.cjs <models-directory> fighter` from the repository root to repack Fighter. Probe uses `node tools/pack-probe.cjs <path-to-probe.glb>` to preserve the original panel boundaries.
 
 The converter welds positions on a copy of the hull and simplifies that copy. Each new triangle gets its own padded texture region. For each sample, the converter finds the nearest point on the original surface and uses that face’s texture coordinates to transfer the original paint. The resulting model and color map load without a network request.
+
+After rebuilding a boss hull, run `node tools/pack-invasion.cjs <showroom-assets-directory>` with the original CEC `*-transform-sm.webp` animations. It packages 72 frames per PC inside the corresponding model file. The released models already include them.

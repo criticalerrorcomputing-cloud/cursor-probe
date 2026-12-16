@@ -475,15 +475,15 @@ test("live level bar, dragging, one unlock on crossing, click-through, max level
   assert(await panel.isHidden());
   // Follow mode also accepts the whole bar, without starting a ship drag.
   await page.click("#follow");
-  await page.mouse.move(535,35);
-  await page.waitForFunction(() => getComputedStyle(document.elementFromPoint(535,35)).cursor === "grab");
+  await page.mouse.move(450,35);
+  await page.waitForFunction(() => getComputedStyle(document.elementFromPoint(450,35)).cursor === "grab");
   await dragCenter(bar,-180,135);
   assert.deepEqual(await bar.boundingBox(),{...small,x:small.x-180,y:small.y+135});
   await page.mouse.move(560,210);
   await page.locator(".aim").waitFor();
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".flight-hud").count(),0);
-  assert.notEqual(await page.evaluate(() => getComputedStyle(document.elementFromPoint(535,35)).cursor),"grab");
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.elementFromPoint(450,35)).cursor),"grab");
 });
 
 test("skin previews stay local and Buy opens one available skin in the CEC cart", async t => {

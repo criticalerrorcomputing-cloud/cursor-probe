@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Cursor Probe",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Fly a 3D companion across websites. Start with Probe, earn 10 more ships by flying, and customize your fleet with optional skins.",
   "permissions": ["activeTab", "scripting", "storage"],
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
