@@ -53,6 +53,10 @@ Windows users can optionally put both files from [windows](windows/) beside the 
 
 Start with **Probe**. Each pilot level adds a free ship. Flight distance already in your log counts, including flights before you updated. Use the chevrons to preview any ship. A locked ship shows the distance remaining and keeps your previous launch selection. Once it unlocks, select **Launch** or **Switch to**. Red Leader is a red finish on the Fighter hull.
 
+The small bar in the bottom-right corner tracks your level, the next ship and how far you are through the current level. At each level up, a card reveals your new ship with a burst of sparks. Your current ship keeps flying. Switch to the new one in the hangar whenever you like. Both the bar and the card let clicks through, and reduced motion keeps the reveal still. After you earn Titan, the bar turns gold and reads **MAX**.
+
+![Level 2 unlocks Fighter, with the next progress bar pointing to Red Leader](level-up.png)
+
 | Level | Ship | Total pixels flown |
 | ---: | --- | ---: |
 | 1 | Probe | 0 |

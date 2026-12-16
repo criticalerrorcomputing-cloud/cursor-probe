@@ -17,7 +17,7 @@ async function control(tabId, command, ship) {
   if (!skin && !canFly(ship, (await chrome.storage.local.get({totals:{}})).totals)) ship = "probe";
   await chrome.scripting.executeScript({
     target,
-    files: ["models/" + (skin?.id || ship) + ".js", "renderer.js", "reticles.js", "flight.js"]
+    files: ["models/" + (skin?.id || ship) + ".js", "fleet.js", "renderer.js", "reticles.js", "flight.js"]
   });
   const [{ result }] = await chrome.scripting.executeScript({
     target, args: [skin], func: model => globalThis.cursorProbe.start(model || globalThis.cursorProbeAsset)
@@ -44,8 +44,8 @@ chrome.runtime.onMessage.addListener(({ command, ship, tabId, delta }, sender, r
       const { totals } = await chrome.storage.local.get({totals:{}});
       const result = flightBook.merge(totals, delta);
       await chrome.storage.local.set({totals:result.totals});
-      return result.unlocked;
-    }).catch(() => []);
+      return result;
+    }).catch(() => null);
     pending.then(reply);
     return true;
   }

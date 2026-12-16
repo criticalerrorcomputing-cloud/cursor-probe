@@ -185,6 +185,103 @@ globalThis.cursorProbe = (() => {
       return true;
     };
   }
+  function createFlightHud(root, initial, signal, reduced) {
+    const hud = document.createElement("div");
+    hud.className = "flight-hud";
+    const add = (parent, tag, name) => {
+      const node = document.createElement(tag);
+      node.className = name;
+      parent.append(node);
+      return node;
+    };
+    const medal = add(hud, "div", "medal");
+    const panel = add(hud, "div", "unlock");
+    const badge = add(panel, "div", "badge");
+    const portrait = add(badge, "img", "portrait");
+    const copy = add(panel, "div", "award");
+    const headline = add(copy, "div", "headline");
+    const hull = add(copy, "strong", "hull");
+    add(copy, "div", "subtitle").textContent = "Ship unlocked";
+    const meter = add(hud, "div", "level-bar");
+    const row = add(meter, "div", "rank");
+    const level = add(row, "b", "level");
+    const nextShip = add(row, "span", "next-ship");
+    const percent = add(row, "b", "percent");
+    const fill = add(add(meter, "div", "track"), "div", "fill");
+    medal.hidden = panel.hidden = true;
+    root.append(hud);
+
+    let flown = initial || 0, rank = pilotRank({distance:flown});
+    let next = pilotRanks[rank.level], lastStep = -1, medalTimer, unlockTimer;
+    function paint() {
+      const progress = next ? (flown-rank.distance)/(next.distance-rank.distance) : 1;
+      const step = Math.floor(progress*1000);
+      if (step === lastStep) return;
+      if (lastStep < 0) {
+        level.textContent = "LV " + rank.level;
+        nextShip.textContent = next ? fleet[next.id] : "Fleet complete";
+        meter.classList.toggle("max", !next);
+      }
+      if (Math.floor(lastStep/10) !== Math.floor(step/10)) {
+        percent.textContent = next ? Math.floor(step/10)+"%" : "MAX";
+      }
+      fill.style.transform = "scaleX(" + step/1000 + ")";
+      lastStep = step;
+    }
+    paint();
+
+    function advance(amount) {
+      flown += amount;
+      const crossed = next && flown >= next.distance;
+      if (crossed) {
+        rank = pilotRank({distance:flown});
+        next = pilotRanks[rank.level];
+        lastStep = -1;
+      }
+      paint();
+      return crossed;
+    }
+    function celebrate(earned) {
+      headline.textContent = "Level up  ·  LV " + earned.level;
+      hull.textContent = fleet[earned.id];
+      portrait.src = unlockArt[earned.id];
+      panel.hidden = false;
+      if (!reduced) {
+        // One short burst, owned by the card. No animation loop at rest.
+        for (let i = 0; i < 22; i++) {
+          const spark = add(badge, "i", "spark");
+          const angle = i*2.4, radius = 52 + i%5*10;
+          const x = Math.round(radius*Math.cos(angle)), y = Math.round(radius*Math.sin(angle));
+          const transform = "translate("+x+"px,"+y+"px) rotate("+i*73+"deg)";
+          spark.animate([
+            {opacity:0, transform:"scale(.25)"},
+            {opacity:1, offset:.18},
+            {opacity:0, transform}
+          ], {duration:800+i%4*120, delay:130+i%3*55, easing:"ease-out"}).onfinish = () => spark.remove();
+        }
+      }
+      clearTimeout(unlockTimer);
+      unlockTimer = setTimeout(() => { panel.hidden = true; }, 4800);
+    }
+    signal.addEventListener("abort", () => {
+      clearTimeout(medalTimer);
+      clearTimeout(unlockTimer);
+    });
+    return {
+      advance,
+      sync(distance) {
+        if (distance > flown) advance(distance-flown);
+      },
+      announce({unlocked, levelUp}) {
+        if (levelUp) celebrate(levelUp);
+        if (!unlocked.length) return;
+        medal.textContent = "★ " + unlocked.join(" · ");
+        medal.hidden = false;
+        clearTimeout(medalTimer);
+        medalTimer = setTimeout(() => { medal.hidden = true; }, 2600);
+      }
+    };
+  }
   let session;
   function stop() {
     session?.abort();
@@ -215,7 +312,51 @@ globalThis.cursorProbe = (() => {
         to { filter:drop-shadow(0 1px 5px #4affb6a0) brightness(1.13) }
       }
       .ship.asleep, .wing.asleep { filter:brightness(.52) saturate(.6) drop-shadow(0 2px 3px #100a26aa) }
-      .medal { left:auto; top:auto; bottom:16px; right:16px; color:#ffe6a7;
+      .flight-hud { left:auto; top:auto; bottom:15px; right:15px; display:flex;
+        flex-direction:column; align-items:flex-end; gap:8px; color:#f8f6ff;
+        font:500 12px/1.2 "Segoe UI",sans-serif; letter-spacing:normal; text-align:left;
+        direction:ltr; writing-mode:horizontal-tb; z-index:-1 }
+      .flight-hud * { position:static; box-sizing:border-box }
+      .flight-hud [hidden] { display:none }
+      .level-bar,.unlock { background:linear-gradient(115deg,#231e3af7,#0c1024f7);
+        border:1px solid #7663a2; border-radius:10px; box-shadow:0 3px 14px #03041948,inset 0 1px #ffffff12 }
+      .level-bar { width:min(184px,calc(100vw - 30px)); padding:7px 10px 8px }
+      .rank { display:flex; align-items:center; gap:7px; font-size:11px; white-space:nowrap }
+      .level,.percent,.headline { font:700 12px/15px Consolas,monospace; color:#ffda82 }
+      .level::before { content:""; display:inline-block; margin-right:6px; width:10px; height:10px;
+        background:currentColor; clip-path:polygon(0 30%,50% 0,100% 30%,100% 51%,50% 22%,0 51%,
+        0 76%,50% 46%,100% 76%,100% 100%,50% 70%,0 100%) }
+      .next-ship { margin-left:auto; overflow:hidden; text-overflow:ellipsis; color:#e1dcfb }
+      .percent { color:#85efff; font-size:11px }
+      .track { margin-top:5px; overflow:hidden; height:4px; border-radius:3px; background:#453e60 }
+      .fill { height:100%; background:linear-gradient(90deg,#aa80ff,#60eaff); transform-origin:left; border-radius:3px }
+      .max .percent { color:#ffda82 }
+      .max .fill { background:linear-gradient(90deg,#e49433,#ffe791) }
+      .unlock { display:flex; gap:13px; align-items:center; width:min(245px,calc(100vw - 30px));
+        padding:12px 14px; border-color:#f9c371; background:radial-gradient(circle at 15% 40%,#57406c,#201b38 40%,#111025);
+        box-shadow:0 0 15px #ffb23c40,0 5px 18px #07062066 }
+      .flight-hud .badge { position:relative; width:59px; height:59px; border-radius:50%; flex-shrink:0;
+        background:radial-gradient(#d5976566,#160f31aa); border:1px solid #ffd78599;
+        outline:1px dashed #ffd08866; outline-offset:3px }
+      .flight-hud .portrait { position:absolute; width:78px; height:78px; top:50%; left:50%;
+        transform:translate(-50%,-50%); filter:drop-shadow(0 3px 3px #130b23) }
+      .headline { font-size:11px; text-transform:uppercase; letter-spacing:1.1px }
+      .hull { display:block; margin:2px 0 3px; font-size:18px; font-weight:700 }
+      .subtitle { color:#94edff; font-size:12px }
+      .flight-hud .spark { position:absolute; left:50%; top:50%; opacity:0; width:3px; height:9px;
+        border-radius:3px; background:#ffda82; box-shadow:0 0 5px currentColor }
+      .spark:nth-child(3n) { background:#77eaff }
+      .spark:nth-child(3n+1) { background:#ff71ac }
+      @media (prefers-reduced-motion:no-preference) {
+        .unlock { animation:reveal .36s ease-out,fade-out .35s 4.45s both }
+        .unlock .badge { animation:emerge .55s cubic-bezier(.2,.8,.4,1.45) }
+        .unlock:not([hidden]) + .level-bar { animation:shine .9s ease-out }
+      }
+      @keyframes reveal { from { transform:translateY(12px); opacity:0 } }
+      @keyframes emerge { from { transform:scale(.4) rotate(-26deg) } }
+      @keyframes fade-out { from { opacity:1 } to { opacity:0 } }
+      @keyframes shine { 35% { box-shadow:0 0 20px #ffb6329e; border-color:#ffd37a } }
+      .medal { color:#ffe6a7; max-width:calc(100vw - 30px);
         border:1px solid #bd9859; border-radius:9px; padding:7px 12px; background:#171222f5;
         font:600 13px/18px "Segoe UI",sans-serif; box-shadow:0 3px 12px #05021255 }
       .pulse { width:39px; height:5px; margin:-2.5px -39px; transform-origin:right center;
@@ -270,8 +411,6 @@ globalThis.cursorProbe = (() => {
     const aim = element("div", "aim");
     const label = element("div", "label");
     const bubble = element("div", "bubble");
-    const medal = element("div", "medal");
-    medal.hidden = true;
     bubble.hidden = true;
     label.textContent = "Target Locked";
     ship.width = ship.height = 216;
@@ -286,12 +425,13 @@ globalThis.cursorProbe = (() => {
     let draw;
     try {
       draw = await createShip(ship, asset, ports);
-      if (storage) options = await storage.local.get({ speed, explore, wingmen, arrowsOnly:false });
+      if (storage) options = await storage.local.get({ speed, explore, wingmen, arrowsOnly:false, totals:{} });
     } catch (error) {
       if (!signal.aborted) stop();
       throw error;
     }
     if (signal.aborted) return null;
+    const hud = createFlightHud(root, (options.totals || flightBook.totals).distance, signal, reduced);
     document.documentElement.append(host);
     const keys = new Set();
     let arrowsOnly = options.arrowsOnly === true;
@@ -311,7 +451,7 @@ globalThis.cursorProbe = (() => {
     let last = performance.now(), heldSince = last, raf = 0;
     let bearing = null, pressTravel = 0;
     let painted = null, nextPaint = 0, cost = 0, rate = 60, scanned = false;
-    let delta = {}, lastSave = last, medalTimer, inFlight = false;
+    let delta = {}, lastSave = last, inFlight = false;
     function count(key, amount = 1) {
       delta[key] = (delta[key] || 0) + amount;
     }
@@ -321,13 +461,9 @@ globalThis.cursorProbe = (() => {
       delta = {};
       lastSave = performance.now();
       try {
-        const earned = storage ? await chrome.runtime.sendMessage({command:"credit", delta:batch}) :
-          await flightBook.credit(batch);
-        if (!earned?.length || signal.aborted || document.hidden) return;
-        medal.textContent = "★ " + earned.join(" · ");
-        medal.hidden = false;
-        clearTimeout(medalTimer);
-        medalTimer = setTimeout(() => { medal.hidden = true; }, 2600);
+        const result = await flightBook.credit(batch);
+        if (!result || signal.aborted || document.hidden) return;
+        hud.announce(result);
       } catch {
         // Reloading an unpacked extension can invalidate the old tab's port.
       }
@@ -586,6 +722,10 @@ globalThis.cursorProbe = (() => {
     wingmen = options.wingmen === true;
     if (storage) {
       const changed = (updates, area) => {
+        // Other tabs advance the meter too. Only the tab earning a level celebrates it.
+        if (area === "local" && updates.totals) {
+          hud.sync((updates.totals.newValue?.distance || 0) + (delta.distance || 0));
+        }
         if (area === "local") controller.configure({
           speed:updates.speed?.newValue, explore:updates.explore?.newValue,
           wingmen:updates.wingmen?.newValue, arrowsOnly:updates.arrowsOnly?.newValue
@@ -843,7 +983,8 @@ globalThis.cursorProbe = (() => {
       if (!flying && locked) rest();
       const wingTrails = formation(now, sx-fromX, sy-fromY, dt, boosting);
       const busy = flying || settling || (!locked && !grab?.moving) || trailing || wingTrails || pulses.size || roll < 1;
-      if (!busy || now-lastSave >= 4000) save();
+      const crossedLevel = moved && hud.advance(moved);
+      if (crossedLevel || !busy || now-lastSave >= 4000) save();
       if (busy) raf = requestAnimationFrame(tick);
     }
 
@@ -1062,7 +1203,6 @@ globalThis.cursorProbe = (() => {
     signal.addEventListener("abort", () => {
       endGrab();
       save();
-      clearTimeout(medalTimer);
       clearTimeout(petTimer);
       clearTimeout(timer);
       cancelAnimationFrame(raf);

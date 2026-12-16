@@ -76,16 +76,14 @@ globalThis.flightBook = {
     const unlocked = this.badges.filter(([, , key, goal]) =>
       (previous[key] || 0) < goal && totals[key] >= goal).map(([name]) => name);
     const rank = pilotRank(totals);
-    if (rank.level > pilotRank(previous).level) {
-      unlocked.unshift("Level " + rank.level + " · " + fleet[rank.id] + " unlocked");
-    }
-    return {totals, unlocked};
+    const levelUp = rank.level > pilotRank(previous).level ? rank : null;
+    return {totals, unlocked, levelUp};
   },
   async credit(delta) {
     if (globalThis.chrome?.runtime?.id) return chrome.runtime.sendMessage({command:"credit", delta});
     const result = this.merge(this.totals, delta);
     this.totals = result.totals;
     this.onchange?.(result.totals);
-    return result.unlocked;
+    return result;
   }
 };

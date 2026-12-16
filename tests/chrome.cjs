@@ -68,6 +68,9 @@ test("unpacked extension on a local page", async t => {
   };
   await label.waitFor();
   assert.equal(await invoke("status"), "probe");
+  assert.equal(await page.locator(".level-bar .level").textContent(), "LV 1");
+  assert.equal(await page.locator(".next-ship").textContent(), "Fighter");
+  assert(await page.locator(".unlock").isHidden());
   assert.equal(await label.textContent(), "Target Locked");
   assert(await page.locator(".bracket").isVisible());
   assert.deepEqual(await center(aim), [550,350]);
@@ -262,7 +265,7 @@ test("unpacked extension on a local page", async t => {
     flightBook.credit({shots:20, ignored:"example"}))));
   const after = await worker.evaluate(async () => (await chrome.storage.local.get("totals")).totals);
   assert.equal(after.shots-prior.shots,60);
-  assert.deepEqual(awards.flat(),["Light Show"]);
+  assert.deepEqual(awards.flatMap(a => a.unlocked),["Light Show"]);
   assert(!Object.hasOwn(after,"ignored"));
   await settings.setInputFiles("#file", {
     name:"bad.cecskin.json", mimeType:"application/json", buffer:Buffer.alloc(310229, 65)
@@ -357,7 +360,8 @@ test("pilot levels carry over, gate previews and unlock only base hulls", async 
   await page.waitForSelector("#launch.locked");
   assert.match(await page.textContent(".meter"),/1 px to Fighter/);
   assert.equal(await page.evaluate(async () => (await chrome.storage.local.get("ship")).ship),"probe");
-  assert.deepEqual(await page.evaluate(() => flightBook.credit({distance:1})),["Level 2 · Fighter unlocked"]);
+  assert.deepEqual(await page.evaluate(async () => (await flightBook.credit({distance:1})).levelUp),
+    {id:"fighter",level:2,distance:5000});
   await page.waitForSelector("#launch:enabled");
   assert.match(await page.textContent("#log"),/Lv 2/);
   await page.goto(url+"?flight=titan");
@@ -369,6 +373,73 @@ test("pilot levels carry over, gate previews and unlock only base hulls", async 
   await page.goto(url+"?flight=fighter");
   await page.locator(".ship").waitFor();
   assert.equal(await page.evaluate(() => cursorProbe.active()),"fighter");
+});
+
+test("live level bar, one unlock on crossing, click-through, max level and cleanup", async t => {
+  const context = await chromium.launchPersistentContext("", {
+    ...browserOptions, headless:true, ignoreDefaultArgs:["--disable-extensions"],
+    args:["--disable-extensions-except="+source, "--load-extension="+source],
+    viewport:{width:1100,height:700}
+  });
+  t.after(() => context.close());
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const page = context.pages()[0];
+  page.setDefaultTimeout(5000);
+  const setDistance = distance => worker.evaluate(distance => chrome.storage.local.set({
+    totals:{distance,landings:1},arrowsOnly:true,explore:false
+  }),distance);
+  await setDistance(4900);
+  await page.goto(new URL("hangar.html?flight=probe",worker.url()).href);
+  const bar = page.locator(".level-bar"), panel = page.locator(".unlock");
+  await bar.waitFor();
+  const box = await bar.boundingBox();
+  assert.equal(box.x+box.width,1085);
+  assert.equal(box.y+box.height,685);
+  assert.equal(await bar.locator(".percent").textContent(),"98%");
+  assert(await panel.isHidden());
+  await page.keyboard.down("ArrowRight");
+  await bar.locator(".percent").filter({hasText:"99%"}).waitFor();
+  await panel.waitFor();
+  await page.keyboard.up("ArrowRight");
+  assert.equal(await panel.locator(".hull").textContent(),"Fighter");
+  assert.equal(await bar.locator(".level").textContent(),"LV 2");
+  assert.equal(await bar.locator(".next-ship").textContent(),"Red Leader");
+  assert.equal(await page.evaluate(() => cursorProbe.active()),"probe");
+  await panel.locator("img").evaluate(el => el.decode());
+  assert((await panel.locator(".spark").count()) > 0);
+  await page.waitForTimeout(365);
+  await page.screenshot({path:path.join(results,"level-up.png"),clip:{x:720,y:435,width:380,height:265}});
+  await page.evaluate(() => {
+    const target = document.createElement("button");
+    target.style.cssText="position:fixed;bottom:0;right:0;width:300px;height:200px";
+    target.onclick = () => window.hudClicks++;
+    window.hudClicks = 0;
+    document.body.append(target);
+  });
+  await page.mouse.click(1010,665);
+  await page.mouse.click(1030,605);
+  assert.equal(await page.evaluate(() => window.hudClicks),2);
+  await panel.waitFor({state:"hidden",timeout:6000});
+  assert.equal(await panel.locator(".spark").count(),0);
+  await setDistance(549998);
+  await bar.locator(".level").filter({hasText:"LV 10"}).waitFor();
+  assert(await panel.isHidden(), "a storage sync must not replay an unlock");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.reload();
+  await bar.waitFor();
+  await page.keyboard.press("ArrowRight");
+  await panel.waitFor();
+  assert.equal(await panel.locator(".hull").textContent(),"Titan");
+  assert.equal(await panel.locator(".spark").count(),0);
+  assert.equal(await bar.locator(".percent").textContent(),"MAX");
+  assert.equal(await bar.locator(".level").textContent(),"LV 11");
+  assert.equal(await bar.locator(".fill").evaluate(el=>el.style.transform),"scaleX(1)");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".flight-hud").count(),0);
+  await page.reload();
+  await bar.waitFor();
+  assert.equal(await bar.locator(".percent").textContent(),"MAX");
+  assert(await panel.isHidden());
 });
 
 test("skin previews stay local and Buy opens one available skin in the CEC cart", async t => {
@@ -855,7 +926,7 @@ test("the sight replaces the pointer and yields to hands and I-beams in both mod
     <a href="#ok" style="cursor:pointer"><span>Hand</span></a>
     <section style="cursor:text">I-beam</section>
     <input><div>Plain text</div><aside style="cursor:move"></aside>`);
-  for (const name of ["models/probe","renderer","reticles","flight"]) {
+  for (const name of ["models/probe","fleet","renderer","reticles","flight"]) {
     await page.addScriptTag({path:path.join(source,name+".js")});
   }
   const aim = page.locator(".aim");
