@@ -10,8 +10,28 @@ const owned = new Map();
 let selected, active, tabId, revision = 0, previewOnly = false, model;
 const settings = { speed:1, explore:!matchMedia("(prefers-reduced-motion: reduce)").matches, wingmen:false, arrowsOnly:false };
 const request = command => chrome.runtime.sendMessage({ command, tabId, ship: selected });
+const available = id => owned.has(id) || canFly(id, flightBook.totals);
+let ready = false;
 
 function update() {
+  if (!selected) return;
+  const rank = pilotRank(flightBook.totals), next = pilotRanks[rank.level];
+  const distance = Math.floor(flightBook.totals.distance || 0);
+  get("#log").textContent = "Lv " + rank.level + " · Flight log";
+  const bar = get("#progress");
+  bar.max = next ? next.distance-rank.distance : 1;
+  bar.value = next ? distance-rank.distance : 1;
+  get(".meter").textContent = next ?
+    (next.distance-distance).toLocaleString() + " px to " + fleet[next.id] + " · Lv " + next.level :
+    "Max level · All 11 ships unlocked";
+  const locked = !available(selected);
+  launch.disabled = !ready || locked;
+  launch.classList.toggle("locked", locked);
+  if (locked) {
+    const target = pilotRanks.find(r => r.id === selected);
+    launch.textContent = "Level " + target.level + " · Fly " + (target.distance-distance).toLocaleString() + " more px";
+    return;
+  }
   if (previewOnly) {
     launch.textContent = "Open flight preview";
     return;
@@ -39,10 +59,8 @@ async function select(id) {
   pet.disabled = false;
   pet.textContent = "♡";
   selected = id;
-  launch.disabled = true;
+  ready = false;
   get("h1").textContent = fleet[id];
-  const num = value => String(value).padStart(2, "0");
-  get(".meter").textContent = num(ships.indexOf(id)+1) + " / " + num(ships.length);
   update();
   const hull = owned.get(id)?.id || id;
   const script = document.createElement("script");
@@ -81,8 +99,11 @@ async function select(id) {
       get("h1").textContent = fleet[id];
     }, 1400);
   };
-  if (installed && !autoLaunch) await chrome.storage.local.set({ ship: id });
-  if (token === revision) launch.disabled = false;
+  if (installed && !autoLaunch && available(id)) await chrome.storage.local.set({ ship: id });
+  if (token === revision) {
+    ready = true;
+    update();
+  }
 }
 
 function addSkin(asset) {
@@ -92,11 +113,17 @@ function addSkin(asset) {
   fleet[id] = skinStore[id].name;
 }
 
-let viewing = null, checking = null;
+let viewing = null, checking = null, collection = false;
+const expired = skin => !!skin.ends && Date.now() >= skin.ends;
+function remaining(skin) {
+  const min = Math.ceil((skin.ends-Date.now())/60000);
+  return min <= 0 ? "Sale ended" : (min >= 1440 ? Math.floor(min/1440)+"d " : "") +
+    Math.floor(min/60)%24 + "h " + min%60 + "m left";
+}
 const price = skin => "$" + (skin.cents/100).toFixed(2);
 const descriptions = {
-  dragon:"Polished gold scales, crimson wings and amber eyes that glow beneath the brow.",
-  alien:"A glossy teal shell with warm lights and drops of slime hanging from the hull.",
+  dragon:"Polished gold scales, glowing amber eyes and a trail of drifting embers.",
+  alien:"A glossy teal shell drips slime as its engines pulse with green light.",
   "neo-cyberpunk":"Violet armor and electric blue engine lights on the Battleship’s swept wings.",
   police:"White armor, black rails and red and blue markings for the Dreadnaught.",
   "commoditizer-fighter":"A weathered utility fighter with broad wings and twin banks of engines.",
@@ -108,8 +135,16 @@ function renderCatalog() {
   list.replaceChildren();
   const count = Object.keys(skinStore).length;
   get("#summary").textContent = count + " skins · " + (owned.size ? owned.size + " installed" : "2 Legendary");
+  get("#collection").setAttribute("aria-pressed", String(collection));
+  if (collection && !owned.size) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "Your collection is empty. Import a skin from your order email to fly it here.";
+    list.append(empty);
+  }
   for (const [id, skin] of Object.entries(skinStore)) {
-    if (id === "dragon") {
+    if (collection && !owned.has(id)) continue;
+    if (id === "dragon" && !collection) {
       const divider = document.createElement("div");
       divider.className = "store-divider";
       divider.textContent = ships.some(key => owned.has(key) && key !== "christmas") ? "Fleet skins" : "Coming soon";
@@ -120,8 +155,8 @@ function renderCatalog() {
     card.dataset.skin = id;
     card.dataset.tier = skin.tier;
     card.innerHTML = '<span class="rarity"></span><b></b><span class="skin-image"><span class="portrait"></span></span><strong></strong>';
-    card.querySelector(".rarity").textContent = skin.tier;
-    card.querySelector("b").textContent = owned.has(id) ? "Owned" : price(skin);
+    card.querySelector(".rarity").textContent = skin.tier + (skin.ends && !owned.has(id) ? " · "+remaining(skin) : "");
+    card.querySelector("b").textContent = owned.has(id) ? "Owned" : expired(skin) ? "Ended" : price(skin);
     card.querySelector(".portrait").dataset.skin = id;
     card.querySelector("strong").textContent = skin.name;
     card.onclick = () => showSkin(id);
@@ -142,6 +177,8 @@ function showGallery(open) {
   viewing = null;
   get("#hangar").hidden = open;
   get("#gallery").hidden = !open;
+  get("#collection").hidden = false;
+  if (!open) collection = false;
   get("#catalog").hidden = false;
   get("#skin-detail").hidden = true;
   get("#back").textContent = "‹ Hangar";
@@ -158,22 +195,38 @@ function showSkin(id) {
   get("#catalog").hidden = true;
   get("#skin-detail").hidden = false;
   get("#skin-detail").dataset.tier = skin.tier;
-  get("#back").textContent = "‹ All skins";
+  get("#collection").hidden = true;
+  get("#back").textContent = collection ? "‹ Owned" : "‹ All skins";
   get("#back").focus();
   get("#portrait").dataset.skin = id;
   for (const view of document.querySelectorAll(".views button")) view.dataset.skin = id;
   get(".views .front").ariaLabel = id === "christmas" ? "Front view" : "Top view";
-  get(".views button").click();
+  get(matchMedia("(prefers-reduced-motion: reduce)").matches ? ".views .portrait" : ".views .spin").click();
   get("#tier").textContent = skin.tier;
   get("#skin-detail h2").textContent = skin.name;
   get("#terms").textContent = installedSkin ? "Installed" :
     (skin.variant ? "One-time purchase" : "Coming soon") + " · " + price(skin) + " USD";
-  get("#buy").hidden = !installedSkin && !skin.variant;
+  get("#deadline").hidden = !skin.ends || installedSkin;
+  updateCountdown();
+  get("#buy").hidden = !installedSkin && (!skin.variant || expired(skin));
   get("#buy").textContent = installedSkin ? "Use " + skin.name : "Buy · " + price(skin);
   get("#delivery").textContent = installedSkin ? "Select this skin to fly it from the hangar." :
+    expired(skin) ? "Already bought it? Import your saved skin file." :
     skin.variant ? "Opens your CEC cart. After checkout, import the skin file from your order email." :
     descriptions[id];
   get("#restore").textContent = installedSkin ? "Reimport skin" : "Import skin";
+}
+
+function updateCountdown() {
+  const skin = skinStore[viewing];
+  if (!skin?.ends || owned.has(viewing)) return;
+  get("#deadline").textContent = remaining(skin) + " · Dec 31, 11:59 PM CT";
+  if (expired(skin)) {
+    cancelCheck();
+    get("#terms").textContent = "No longer available";
+    get("#buy").hidden = true;
+    get("#delivery").textContent = "Already bought it? Import your saved skin file.";
+  }
 }
 
 async function buySkin() {
@@ -185,6 +238,7 @@ async function buySkin() {
     return;
   }
   if (!skin?.variant || checking) return;
+  if (expired(skin)) return updateCountdown();
   const store = "https://www.criticalerrorcomputing.com";
   const status = get("#cart-status");
   const controller = checking = new AbortController();
@@ -204,13 +258,7 @@ async function buySkin() {
     if (!response.ok) throw new Error("Store unavailable");
     const item = (await response.json()).variants.find(v => v.id === skin.variant);
     if (controller.signal.aborted) return;
-    if (item?.available && id === "christmas" && item.price === 99 && skin.cents === 100) {
-      skin.cents = 99;
-      showSkin(id);
-      status.hidden = false;
-      status.textContent = "Price dropped to $0.99. Click Buy to continue.";
-      return;
-    }
+    if (expired(skin)) return updateCountdown();
     if (!item?.available || item.price !== skin.cents) {
       status.textContent = "This skin is currently unavailable at " + price(skin) + ".";
       return;
@@ -253,7 +301,8 @@ function renderLog(totals) {
   });
   get("#badges").replaceChildren(...rows);
   get("#count").textContent = count+" / "+rows.length+" achievements";
-  get("#log").textContent = "★ Flight log · "+count;
+  flightBook.totals = totals;
+  if (selected) update();
 }
 
 function setupControls() {
@@ -313,6 +362,26 @@ function setupControls() {
   get("#import").hidden = !params.has("skins");
   renderCatalog();
   get("#skins").onclick = () => showGallery(true);
+  get("#collection").onclick = () => {
+    collection = !collection;
+    renderCatalog();
+  };
+  function tickSale() {
+    if (get("#gallery").hidden) return;
+    if (viewing) return updateCountdown();
+    const card = get('.skin-card[data-skin="christmas"]');
+    if (card && !owned.has("christmas")) {
+      card.querySelector(".rarity").textContent = "Limited · " + remaining(skinStore.christmas);
+      if (expired(skinStore.christmas)) card.querySelector("b").textContent = "Ended";
+    }
+  }
+  // Keep the sale deadline aligned to wall time, including after a suspended tab wakes.
+  function scheduleSale() {
+    tickSale();
+    if (!expired(skinStore.christmas)) setTimeout(scheduleSale, 60000-Date.now()%60000);
+  }
+  scheduleSale();
+  document.addEventListener("visibilitychange", tickSale);
   get("#back").onclick = () => showGallery(!!viewing);
   get("#buy").onclick = buySkin;
   const views = document.querySelectorAll(".views button");
@@ -362,7 +431,7 @@ async function init() {
       const asset = await readSkin(files[id],id);
       if (asset) addSkin(asset);
     }
-    if (Object.hasOwn(fleet, prefs.ship)) ship = prefs.ship;
+    if (owned.has(prefs.ship) || canFly(prefs.ship, prefs.totals)) ship = prefs.ship;
     settings.speed = prefs.speed;
     settings.explore = prefs.explore;
     settings.wingmen = prefs.wingmen;
@@ -370,7 +439,7 @@ async function init() {
     flightBook.totals = prefs.totals;
   }
   setupControls();
-  if (autoLaunch && Object.hasOwn(fleet, flightId)) ship = flightId;
+  if (autoLaunch) ship = available(flightId) ? flightId : "probe";
   if (preview) {
     document.body.classList.add("preview");
     get("#toggle").hidden = true;
@@ -395,6 +464,8 @@ async function init() {
     get(key).onclick = () => select(ships[(ships.indexOf(selected)+ships.length+step)%ships.length]);
   }
   launch.onclick = async () => {
+    if (!ready || !available(selected)) return;
+    ready = false;
     launch.disabled = true;
     try {
       if (preview) {
@@ -412,7 +483,8 @@ async function init() {
     } catch {
       notice("Launch failed. Reopen Cursor Probe and try again.");
     } finally {
-      launch.disabled = false;
+      ready = true;
+      update();
     }
   };
   if (autoLaunch) await launch.onclick();

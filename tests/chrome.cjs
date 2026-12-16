@@ -41,6 +41,8 @@ test("unpacked extension on a local page", async t => {
   const invoke = (command, ship) => worker.evaluate(([id, cmd, name]) => control(id, cmd, name), [tabId, command, ship]);
   assert.equal(await invoke("status"), null);
   const commands = await worker.evaluate(() => chrome.commands.getAll());
+  assert.equal(await invoke("toggle","titan"),"probe");
+  assert.equal(await invoke("toggle"),null);
   assert(commands.find(cmd => cmd.name === "toggle-flight").shortcut, "Shortcut wasn't registered");
   // Exercise the real popup, including its message to the extension worker.
   await worker.evaluate(() => chrome.action.openPopup());
@@ -209,6 +211,10 @@ test("unpacked extension on a local page", async t => {
   assert.equal(await ship.count(), 0);
   assert(await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true }))));
   const ids = await worker.evaluate(() => Object.keys(fleet));
+  await worker.evaluate(async () => {
+    const {totals} = await chrome.storage.local.get("totals");
+    await chrome.storage.local.set({totals:{...totals,distance:550000}});
+  });
   for (const id of ids) {
     assert.equal(await invoke("launch", id), id);
     assert.equal(await ship.count(), 1);
@@ -281,6 +287,8 @@ test("unpacked extension on a local page", async t => {
     await owned.click("#next");
     await owned.waitForSelector("#launch:enabled");
     await owned.click("#skins");
+    await owned.click("#collection");
+    assert.equal(await owned.locator(".skin-card").count(),1);
     await owned.click(".skin-card[data-skin=christmas]");
     assert.equal(await owned.textContent("#buy"), "Use Christmas Probe");
     await owned.click("#buy");
@@ -289,6 +297,10 @@ test("unpacked extension on a local page", async t => {
     console.log("Verified Christmas file import, persistence, preview and website launch");
   }
   if (process.env.CEC_SKINS) {
+    await worker.evaluate(async () => {
+      const {totals} = await chrome.storage.local.get("totals");
+      await chrome.storage.local.set({totals:{...totals,distance:0}});
+    });
     const skins = ["dragon","alien","police","neo-cyberpunk","commoditizer-fighter","commoditizer-titan"];
     for (const id of skins) {
       const pack = path.join(process.env.CEC_SKINS,id+".cecskin.json");
@@ -327,6 +339,38 @@ test("unpacked extension on a local page", async t => {
   console.log("Launched and switched", ids.length, "ships");
 });
 
+test("pilot levels carry over, gate previews and unlock only base hulls", async t => {
+  const context = await chromium.launchPersistentContext("", {
+    ...browserOptions, headless:true, ignoreDefaultArgs:["--disable-extensions"],
+    args:["--disable-extensions-except="+source, "--load-extension="+source]
+  });
+  t.after(() => context.close());
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const page = context.pages()[0];
+  page.setDefaultTimeout(5000);
+  const url = new URL("hangar.html",worker.url()).href;
+  await worker.evaluate(() => chrome.storage.local.set({ship:"titan",totals:{distance:4999}}));
+  await page.goto(url);
+  await page.waitForSelector("#launch:enabled");
+  assert.equal(await page.textContent("h1"),"Probe");
+  await page.click("#next");
+  await page.waitForSelector("#launch.locked");
+  assert.match(await page.textContent(".meter"),/1 px to Fighter/);
+  assert.equal(await page.evaluate(async () => (await chrome.storage.local.get("ship")).ship),"probe");
+  assert.deepEqual(await page.evaluate(() => flightBook.credit({distance:1})),["Level 2 · Fighter unlocked"]);
+  await page.waitForSelector("#launch:enabled");
+  assert.match(await page.textContent("#log"),/Lv 2/);
+  await page.goto(url+"?flight=titan");
+  await page.locator(".ship").waitFor();
+  assert.equal(await page.evaluate(() => cursorProbe.active()),"probe");
+  assert(await worker.evaluate(() => pilotRanks.length === 11 && pilotRanks.every(({id,distance,level}) =>
+    canFly(id,{distance}) && (!distance || !canFly(id,{distance:distance-1})) &&
+    pilotRank({distance}).level === level && !canFly("dragon",{distance}))));
+  await page.goto(url+"?flight=fighter");
+  await page.locator(".ship").waitFor();
+  assert.equal(await page.evaluate(() => cursorProbe.active()),"fighter");
+});
+
 test("skin previews stay local and Buy opens one available skin in the CEC cart", async t => {
   const context = await chromium.launchPersistentContext("", {
     ...browserOptions, headless:true, ignoreDefaultArgs:["--disable-extensions"],
@@ -341,6 +385,7 @@ test("skin previews stay local and Buy opens one available skin in the CEC cart"
   const cart = "https://www.criticalerrorcomputing.com/cart/57648580493476:1?storefront=true";
   const calls = [];
   let item;
+  await page.clock.setFixedTime(new Date("2026-12-31T23:59:00-06:00"));
   await context.route(/^https:\/\//, route => {
     const req = route.request();
     calls.push(req.url());
@@ -360,18 +405,22 @@ test("skin previews stay local and Buy opens one available skin in the CEC cart"
   await page.click("#skins");
   const portrait = page.locator("#portrait");
   assert.equal(await page.locator(".skin-card").count(),7);
+  await page.click("#collection");
+  assert.equal(await page.locator(".skin-card").count(),0);
+  await page.click("#collection");
   assert((await page.locator("main").boundingBox()).height <= 600);
   const previews = new Set();
   for (const [id, tier, amount] of [
-    ["dragon","Legendary","$4.99"],["alien","Legendary","$4.99"],
-    ["neo-cyberpunk","Uncommon","$1.99"],["police","Uncommon","$1.99"],
-    ["commoditizer-fighter","Common","$0.99"],["commoditizer-titan","Common","$0.99"]
+    ["dragon","Legendary","$2.49"],["alien","Legendary","$2.49"],
+    ["neo-cyberpunk","Uncommon","$0.99"],["police","Uncommon","$0.99"],
+    ["commoditizer-fighter","Common","$0.50"],["commoditizer-titan","Common","$0.50"]
   ]) {
     const card = page.locator(".skin-card[data-skin="+id+"]");
     assert.equal(await card.locator("b").textContent(),amount);
     await card.click();
     assert.equal(await page.textContent("#tier"),tier);
     assert.equal(await page.locator("#buy").isVisible(),false);
+    assert.equal(await portrait.evaluate(el=>getComputedStyle(el).animationName),"turntable");
     previews.add(await portrait.evaluate(el=>getComputedStyle(el).backgroundImage));
     for(const angle of ["front","side"]) {
       await page.click(".views ."+angle);
@@ -383,6 +432,7 @@ test("skin previews stay local and Buy opens one available skin in the CEC cart"
   }
   assert.equal(previews.size,6);
   await page.click(".skin-card[data-skin=christmas]");
+  assert.match(await page.textContent("#deadline"),/1m left/);
   assert(await portrait.evaluate(el => getComputedStyle(el).backgroundImage.startsWith('url("data:image/webp')));
   for (const angle of ["front","side"]) {
     await page.click(".views ."+angle);
@@ -403,14 +453,20 @@ test("skin previews stay local and Buy opens one available skin in the CEC cart"
   item = {id:57648580493476,available:true,price:100};
   await page.click("#buy");
   await page.waitForSelector("#buy:enabled");
-  item.price = 99;
+  item.price = 50;
   await page.click("#buy");
   await page.waitForSelector("#buy:enabled");
-  assert.equal(await page.textContent("#buy"),"Buy · $0.99");
+  assert.equal(await page.textContent("#buy"),"Buy · $0.50");
   assert.deepEqual(await page.evaluate(() => destinations), [cart]);
   await page.click("#buy");
   await page.waitForSelector("#buy:enabled");
   assert.deepEqual(calls.slice(4),[listing,listing,listing]);
+  assert.deepEqual(await page.evaluate(() => destinations), [cart,cart]);
+  await page.clock.setFixedTime(new Date("2027-01-01T00:00:00-06:00"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForSelector("#buy",{state:"hidden"});
+  assert.match(await page.textContent("#deadline"),/Sale ended/);
+  await page.evaluate(() => buySkin());
   assert.deepEqual(await page.evaluate(() => destinations), [cart,cart]);
 });
 
@@ -505,7 +561,7 @@ test("Chrome New Tab offers a separate flight with the unmodified extension", as
   await page.goto("chrome://newtab/", { waitUntil: "domcontentloaded" });
   const newTabUrl = page.url();
   console.log("Chrome New Tab URL", newTabUrl);
-  await worker.evaluate(() => chrome.storage.local.set({ship:"fighter"}));
+  await worker.evaluate(() => chrome.storage.local.set({ship:"fighter",totals:{distance:5000}}));
   await worker.evaluate(() => chrome.action.openPopup());
   const client = await context.newCDPSession(page);
   await page.waitForTimeout(600);
@@ -846,7 +902,7 @@ test("standalone preview, frame timing and idle stop", async t => {
   await page.waitForTimeout(50);
   assert.equal(await page.textContent("#launch"), "Launch Probe");
   await page.click("#next");
-  await page.waitForSelector("#launch:enabled");
+  await page.waitForSelector("#launch.locked:disabled");
   assert.equal(await page.textContent("h1"), "Fighter");
   await page.click("#prev");
   await page.waitForSelector("#launch:enabled");

@@ -84,7 +84,9 @@ globalThis.cursorProbe = (() => {
 
   // Measure the wake along the actual path so changing cruise speed or
   // display refresh rate doesn't change its length. Fade it on touchdown.
-  function createTrail(canvas, ports, size = 1) {
+  function createTrail(canvas, ports, size = 1, skin) {
+    const dragon = skin === "dragon", alien = skin === "alien";
+    const effects = (dragon || alien) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     const length = 116*size, radius = Math.ceil(length*2+48*size);
     const samples = [];
     canvas.hidden = true;
@@ -122,13 +124,17 @@ globalThis.cursorProbe = (() => {
       canvas.style.transform = "translate3d(" + left + "px," + top + "px,0)";
       ctx.clearRect(0, 0, radius*2, radius*2);
       const fade = 1-(now-head.time)/220;
-      const r = 14*width;
+      const heat = effects && alien ? 1+.21*Math.sin(now/290) : 1;
+      const r = 14*width*heat;
+      const rim = gold ? "#ff8200" : dragon ? "#ff3300" : alien ? "#00cb65" : "#134bff";
+      const jet = gold ? "#ffca0b" : dragon ? "#ff7415" : alien ? "#42ff91" : "#009eff";
+      const core = gold || dragon ? "#fff8ad" : alien ? "#dcffe3" : "#bafaff";
       for (const [px,py] of head.points) {
         const u = px-left, v = py-top;
         const glow = ctx.createRadialGradient(u,v,0,u,v,r);
-        glow.addColorStop(0, gold ? "#fffbd6" : "#c7ffff");
-        glow.addColorStop(.42, gold ? "#ffb800bb" : "#10acffbb");
-        glow.addColorStop(1, gold ? "#ff760000" : "#194dff00");
+        glow.addColorStop(0, core);
+        glow.addColorStop(.42, jet+"bb");
+        glow.addColorStop(1, rim+"00");
         ctx.globalAlpha = fade;
         ctx.fillStyle = glow;
         ctx.fillRect(u-r,v-r,2*r,2*r);
@@ -149,16 +155,31 @@ globalThis.cursorProbe = (() => {
           ctx.lineTo(u-left+(ax-u)*fraction, v-top+(ay-v)*fraction);
         }
         ctx.globalAlpha = .23*energy*fade;
-        ctx.strokeStyle = gold ? "#ff8200" : "#134bff";
-        ctx.lineWidth = 12*width*energy;
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = 12*width*energy*heat;
         ctx.stroke();
         ctx.globalAlpha = .91*energy*fade;
-        ctx.strokeStyle = gold ? "#ffca0b" : "#009eff";
+        ctx.strokeStyle = jet;
         ctx.lineWidth = 4*width*energy;
         ctx.stroke();
-        ctx.strokeStyle = gold ? "#fff8ad" : "#bafaff";
+        ctx.strokeStyle = core;
         ctx.lineWidth = 1.8*width*energy;
         ctx.stroke();
+        // Anchor each particle to a past nozzle position so it drifts after a turn.
+        if (effects && b.time && Math.floor(b.distance/11) !== Math.floor(a.distance/11)) {
+          const seed = Math.floor(b.distance/11), age = (now-b.time)/1000;
+          const [px,py] = b.points[seed%ports.length];
+          const x = px-left + size*Math.sin(seed*43)*age*52;
+          const y = py-top + size*age*(dragon ? -63 : 38+age*65);
+          const radius = size*(dragon ? 1.7 : 2.7)*Math.sqrt(energy);
+          ctx.globalAlpha = fade*energy;
+          ctx.fillStyle = dragon ? (seed%2 ? "#ffb91b" : "#ff561a") : "#39f590";
+          ctx.beginPath();
+          ctx.ellipse(x,y,radius,radius*(dragon ? .7 : 1.5),0,0,Math.PI*2);
+          ctx.fill();
+          ctx.fillStyle = core;
+          ctx.fillRect(x-radius*.5,y-radius*.8,radius*.8,radius*.8);
+        }
         b = a;
       }
       return true;
@@ -186,6 +207,13 @@ globalThis.cursorProbe = (() => {
       .ship { width:80px; height:80px; margin:-40px; filter:drop-shadow(0 3px 4px #04001299) }
       .wing { width:42px; height:42px; margin:-21px; filter:drop-shadow(0 1px 3px #60baffaa) }
       .wing.gold { filter:drop-shadow(0 1px 4px #ffb327bb) }
+      @media (prefers-reduced-motion:no-preference) {
+        .ship.alien:not(.asleep) { animation:bio 2.8s ease-in-out infinite alternate }
+      }
+      @keyframes bio {
+        from { filter:drop-shadow(0 1px 2px #16f79740) }
+        to { filter:drop-shadow(0 1px 5px #4affb6a0) brightness(1.13) }
+      }
       .ship.asleep, .wing.asleep { filter:brightness(.52) saturate(.6) drop-shadow(0 2px 3px #100a26aa) }
       .medal { left:auto; top:auto; bottom:16px; right:16px; color:#ffe6a7;
         border:1px solid #bd9859; border-radius:9px; padding:7px 12px; background:#171222f5;
@@ -229,7 +257,7 @@ globalThis.cursorProbe = (() => {
     };
     const bracket = element("div", "bracket");
     const ports = enginePorts(asset.id, asset.ports);
-    const showTrail = createTrail(element("canvas", "boost"), ports);
+    const showTrail = createTrail(element("canvas", "boost"), ports, 1, asset.skin);
     const pulses = new Set();
     const wings = [-1, 1].map(side => {
       const node = element("canvas", "wing");
@@ -238,6 +266,7 @@ globalThis.cursorProbe = (() => {
       return {node, side, ctx:node.getContext("2d")};
     });
     const ship = element("canvas", "ship");
+    if (asset.skin === "alien") ship.classList.add("alien");
     const aim = element("div", "aim");
     const label = element("div", "label");
     const bubble = element("div", "bubble");
@@ -344,7 +373,7 @@ globalThis.cursorProbe = (() => {
         if (!wing.showTrail) {
           wing.trail = element("canvas", "wing-trail");
           root.insertBefore(wing.trail, wings[0].node);
-          wing.showTrail = createTrail(wing.trail, ports, 42/(isProbe ? 104 : 80));
+          wing.showTrail = createTrail(wing.trail, ports, 42/(isProbe ? 104 : 80), asset.skin);
         }
         const moving = !node.hidden && (dx || dy);
         if (wing.showTrail(now, px, py, boosting, moving ? px-wing.px : 0, moving ? py-wing.py : 0)) {

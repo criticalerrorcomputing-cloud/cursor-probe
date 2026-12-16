@@ -12,21 +12,31 @@ globalThis.fleet = {
   titan: "Titan"
 };
 
+// Capture the base fleet before the hangar adds locally imported cosmetics.
+globalThis.pilotRanks = Object.entries({
+  probe:0, fighter:5000, "red-leader":15000, corvette:30000, frigate:55000,
+  destroyer:90000, cruiser:140000, battlecruiser:205000, battleship:290000,
+  dreadnaught:400000, titan:550000
+}).map(([id, distance], i) => ({id, distance, level:i+1}));
+globalThis.pilotRank = totals => pilotRanks.findLast(r => r.distance <= (totals.distance || 0)) || pilotRanks[0];
+globalThis.canFly = (id, totals) => pilotRanks.some(r => r.id === id && r.distance <= (totals.distance || 0));
+
 globalThis.skinStore = {
-  christmas: { name:"Christmas Probe", tier:"Limited", cents:100, size:310229,
+  christmas: { name:"Christmas Probe", tier:"Limited", cents:50, size:310229,
+    ends:Date.parse("2027-01-01T00:00:00-06:00"),
     handle:"cursor-probe-christmas", variant:57648580493476,
     hash:"7b5680eb4c6f7861cbbddd81cc139d2cfd9b608149887a2d3dc8768d0593132b" },
-  "dragon": { name:"Dragon Titan", tier:"Legendary", cents:499, size:1452196,
+  "dragon": { name:"Dragon Titan", tier:"Legendary", cents:249, size:1452196,
     hash:"07771c1a99a7fa517f37c0322ba0941f3d43b49ae925c5484d3adfcd65edf96b" },
-  "alien": { name:"Alien Cruiser", tier:"Legendary", cents:499, size:702224,
+  "alien": { name:"Alien Cruiser", tier:"Legendary", cents:249, size:702224,
     hash:"6982239ddbd4c8abe8c5c0968e2f32d434e480c95a316453cdd5f7848b0e0471" },
-  "neo-cyberpunk": { name:"Neo Cyberpunk Battleship", tier:"Uncommon", cents:199, size:627181,
+  "neo-cyberpunk": { name:"Neo Cyberpunk Battleship", tier:"Uncommon", cents:99, size:627181,
     hash:"64cb37b02bcb3ae8d3fd09fe10a407ef82d57b9ecbe6d9409663f1c74321e821" },
-  "police": { name:"Police Dreadnaught", tier:"Uncommon", cents:199, size:574024,
+  "police": { name:"Police Dreadnaught", tier:"Uncommon", cents:99, size:574024,
     hash:"0db987ed2924d8789538d39410b86b68e15e1aa2c39f8d0e9e38bf2bcda1f14b" },
-  "commoditizer-fighter": { name:"Commoditizer Fighter", tier:"Common", cents:99, size:582885,
+  "commoditizer-fighter": { name:"Commoditizer Fighter", tier:"Common", cents:50, size:582885,
     hash:"1e2492c1363d4cbc2b75946e3cf4353d2667507e44f00d82b9b415719a7b268e" },
-  "commoditizer-titan": { name:"Commoditizer Titan", tier:"Common", cents:99, size:595923,
+  "commoditizer-titan": { name:"Commoditizer Titan", tier:"Common", cents:50, size:595923,
     hash:"e7a76601a665f4bf2edc729cbe5dc446f4d35b2e0c4058f4999611b156252caa" },
 };
 
@@ -65,6 +75,10 @@ globalThis.flightBook = {
     }
     const unlocked = this.badges.filter(([, , key, goal]) =>
       (previous[key] || 0) < goal && totals[key] >= goal).map(([name]) => name);
+    const rank = pilotRank(totals);
+    if (rank.level > pilotRank(previous).level) {
+      unlocked.unshift("Level " + rank.level + " · " + fleet[rank.id] + " unlocked");
+    }
     return {totals, unlocked};
   },
   async credit(delta) {

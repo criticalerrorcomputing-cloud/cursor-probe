@@ -14,7 +14,7 @@ async function control(tabId, command, ship) {
   }
   const skin = Object.hasOwn(skinStore,ship) ?
     await readSkin((await chrome.storage.local.get(ship))[ship],ship) : null;
-  if (!skin && !Object.hasOwn(fleet, ship)) ship = "probe";
+  if (!skin && !canFly(ship, (await chrome.storage.local.get({totals:{}})).totals)) ship = "probe";
   await chrome.scripting.executeScript({
     target,
     files: ["models/" + (skin?.id || ship) + ".js", "renderer.js", "reticles.js", "flight.js"]

@@ -41,8 +41,9 @@
       <button id="pet" hidden aria-label="Pet Probe" title="Pet Probe">♡</button>
       <button id="prev" class="secondary" aria-label="Previous ship">‹</button>
       <button id="next" class="secondary" aria-label="Next ship">›</button>
-      <div class="meter"></div>
       <h1 aria-live="polite">Probe</h1>
+      <div class="meter"></div>
+      <progress id="progress" aria-label="Flight distance toward next level"></progress>
     </section>
     <div class="controls">
       <button id="launch" class="cta" disabled>Launch</button>
@@ -87,12 +88,14 @@
       <div class="gallery-heading">
         <button id="back">‹ Hangar</button>
         <strong>Skins store</strong>
+        <button class="chip" id="collection" aria-pressed="false">Owned</button>
       </div>
       <div id="catalog" aria-label="Skin previews"></div>
       <div id="skin-detail" hidden>
       <div class="display">
         <div id="portrait" class="portrait" role="img"></div>
         <div class="views" role="group" aria-label="Preview angle">
+          <button class="spin" aria-pressed="false" aria-label="Rotate preview">360°</button>
           <button class="portrait" aria-pressed="true" aria-label="Three-quarter view"></button>
           <button class="portrait front" aria-pressed="false" aria-label="Front view"></button>
           <button class="portrait side" aria-pressed="false" aria-label="Side view"></button>
@@ -102,6 +105,7 @@
         <span id="tier" class="rarity"></span>
         <h2></h2>
         <p id="terms"></p>
+        <p id="deadline" hidden></p>
         <button id="buy" class="buy cta"></button>
         <p id="cart-status" role="status" hidden></p>
         <p id="delivery"></p>

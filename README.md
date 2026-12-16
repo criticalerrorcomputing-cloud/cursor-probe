@@ -51,7 +51,21 @@ Windows users can optionally put both files from [windows](windows/) beside the 
 
 ## Pick a ship
 
-Use the chevrons in the hangar to browse **Probe**, Fighter, Red Leader, Corvette, Frigate, Destroyer, Cruiser, Battlecruiser, Battleship, Dreadnaught and Titan. Select **Launch** or **Switch to** to fly your choice. Red Leader is a red finish on the Fighter hull.
+Start with **Probe**. Each pilot level adds a free ship. Flight distance already in your log counts, including flights before you updated. Use the chevrons to preview any ship. A locked ship shows the distance remaining and keeps your previous launch selection. Once it unlocks, select **Launch** or **Switch to**. Red Leader is a red finish on the Fighter hull.
+
+| Level | Ship | Total pixels flown |
+| ---: | --- | ---: |
+| 1 | Probe | 0 |
+| 2 | Fighter | 5,000 |
+| 3 | Red Leader | 15,000 |
+| 4 | Corvette | 30,000 |
+| 5 | Frigate | 55,000 |
+| 6 | Destroyer | 90,000 |
+| 7 | Cruiser | 140,000 |
+| 8 | Battlecruiser | 205,000 |
+| 9 | Battleship | 290,000 |
+| 10 | Dreadnaught | 400,000 |
+| 11 | Titan | 550,000 |
 
 Both versions of Probe share the 13,388-triangle CEC hull to keep the painted panels and striped antennas aligned. The other ships use 2,388 to 3,191 triangles each.
 
@@ -59,17 +73,21 @@ Both versions of Probe share the 13,388-triangle CEC hull to keep the painted pa
 
 ## Optional skins
 
-All 11 original ships are free. Open **Skins store** directly under Launch or Dock. Select a skin to see its rarity, price and three preview angles. Use **All skins** to compare another ship.
+Open **Skins store** under Launch or Dock. Select a skin to see its price, a rotating preview and three fixed angles. Choose **Owned** to show only imported skins. Imported skins fly at any level and leave your base ship progress unchanged. Levels award ships only.
+
+Christmas Probe and the two Commoditizers are $0.50 each. Police and Neo Cyberpunk are $0.99 each. Dragon Titan and Alien Cruiser are $2.49 each. Prices are in USD. The Christmas offer in the extension runs through December 31, 2026 at 11:59 p.m. Central. Owners can keep flying after the offer ends.
 
 ![Skins store showing Christmas Probe and six fleet skins](skins.png)
 
-**Buy** checks the CEC listing and opens the Shopify cart with one copy of the selected skin. Review your cart before paying. Christmas Probe is available separately. The six upcoming designs are previews until sales open.
+**Buy** checks the CEC listing and opens the Shopify cart with one copy of the selected skin. Review your cart before paying. The six upcoming designs are previews until sales open. Dragon Titan leaves fiery trails with floating embers. Alien Cruiser glows and leaves green droplets. Both boost in gold.
 
 Save the original `.cecskin.json` from your order email. Open **Skins store → Import skin** and choose that file in the new tab. The skin joins the ship picker and appears as **Owned** in the store. Select it there to use it, or switch ships in the hangar. Keep your file to reinstall on another device.
 
 The extension checks the file's SHA-256 digest before reading its model and textures. The file stays in local extension storage. The standalone HTML preview keeps imports only until you close or refresh it. No payment details enter the extension.
 
 ## How it works
+
+Read the [privacy policy](PRIVACY.md) for details about permissions, local storage and optional purchases.
 
 The extension runs only when launched in a tab. Chrome protects its own pages and the Web Store from extension injection. Reloading or leaving the document ends the flight. Your ship, preferences and flight totals are saved locally. For curious remarks Probe checks only whether a spot has a button, link or image. The flight log never records sites, text, links or pointer locations. There is no analytics code. Previews are bundled locally. Only **Buy** contacts the CEC store, first checking the public listing without cookies or page information and then opening your cart in a new tab.
 
