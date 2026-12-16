@@ -11,7 +11,7 @@ const options = process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PAT
 test("unmodified offline preview, game controls and return to flight", async t => {
  const browser=await chromium.launch({...options,headless:true});
  t.after(()=>browser.close());
- const page=await browser.newPage({viewport:{width:1152,height:720}});
+ const page=await browser.newPage({viewport:{width:780,height:720}});
  const errors=[];
  page.on("pageerror",e=>errors.push(e.message));
  page.setDefaultTimeout(6000);
@@ -53,6 +53,11 @@ const simulate = `
    Object.assign(P,{vx:0,vy:0,x:W*.36,y:H*.73,aim:-1.05})
   }
   if(cmd==='page')run(3.7)
+  if(cmd==='holdLast'){
+   for(let i=0;i<300 && (remaining||rocks.length!==1||!rocks[0].fragment);i++)hit()
+   run(2.5)
+  }
+  if(cmd==='fracture')run(3.2)
   if(cmd==='clear'){
    for(let i=0;i<300 && !intermission && !rocks[0]?.boss;i++)hit()
   }
@@ -70,6 +75,9 @@ const simulate = `
   }
   paint()
   return {...ui.dataset,phase,wave,score,stats,health,paused,ended,cracked,
+   words:[...wordMask].map(range=>range.toString()),lastFragment:!!rocks[0]?.fragment,
+   nonForeground:siteParts.filter(p=>!p.range&&!p.img&&!p.el.matches('button')).length,
+   objects:stolen.size,masked:CSS.highlights.has(liftId),
    parts:siteParts.length,loading:conversion?.loading,failed:conversion?.failed,
    frames:conversion?.bounds?.length,yaw:conversion?.model?.pose.yaw,
    bolts:bolts.length,angle:P.aim,thrust:P.thrust,active:rocks.length}
@@ -79,7 +87,7 @@ const simulate = `
 const fixture = `<!doctype html><meta charset="utf-8"><style>
 body{margin:0;background:#111329;color:white;font-family:Arial}
 header{padding:25px 6%;font-size:24px;background:#212446;color:#6ef2ff}
-main{width:88%;margin:auto}h1{font:64px Impact;margin:25px 0}
+main{width:88%;margin:auto}h1{font:64px Impact;margin:25px 0;position:relative;z-index:3}
 section{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
 article{background:#292c52;padding:20px;margin-bottom:12px;border-radius:12px}
 h2{font:28px Impact;color:#83e8ff}button{border:none;background:#dc236a;color:#fff;font:bold 17px Arial;padding:14px 30px}
@@ -124,6 +132,8 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  await start.click();
  await ui.waitFor();
  await page.locator(".ivPiece").first().waitFor();
+ assert.equal(await page.locator('.ivPiece').first().getAttribute('data-kind'),'word');
+ assert.equal(await page.locator('.ivBreach').count(),0);
  await page.keyboard.press("p");
  assert.equal(await page.locator(".ivPanel h2").textContent(),"Paused");
  await page.keyboard.press("p");
@@ -133,6 +143,10 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  await page.keyboard.down("Space");
  await page.waitForTimeout(160);
  const flightState=await sim("state");
+ assert.equal(flightState.nonForeground,0);
+ assert(flightState.masked&&flightState.words.length>0);
+ assert(flightState.words.every(word=>["EXPLORE","THE","FLEET"].includes(word)));
+ assert.equal(flightState.objects,0);
  assert(flightState.stats.shots>0 && flightState.angle>-Math.PI/2 && flightState.thrust>0);
  for(const key of ["ArrowRight","ArrowUp","Shift","Space"])await page.keyboard.up(key);
  await sim("freeze");
@@ -140,7 +154,22 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  await snap("page");
  const names=["Destroyer","Titan","Cruiser","Dreadnaught","Battlecruiser","Big Titan"];
  for(const [i,name] of names.entries()){
+  if(i===4){
+   const last=await sim("holdLast");
+   assert(last.lastFragment && last.active===1 && last.parts===0);
+   assert.equal(last.phase,"site");
+   assert.equal(last.boss,undefined);
+   assert.equal(last.cracked,0);
+  }
   let state=await sim("clear");
+  assert.equal(state.cracked,0);
+  assert.equal(state.nonForeground,0);
+  if(i===5){
+   assert.equal(state.parts,0);
+   assert.equal(state.objects,12);
+   assert(state.words.includes("Destroyer")&&state.words.includes("Probe"));
+   assert.equal(state.stats.parts,state.words.length+state.objects);
+  }
   assert.equal(state.boss,name,JSON.stringify(state));
   for(let n=0;n<100&&state.loading;n++){
    await page.waitForTimeout(50);
@@ -164,6 +193,7 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
    await snap("final");
   }
   state=await sim("defeat");
+  assert.equal(state.cracked,0);
   assert.equal(state.stats.bosses,i+1);
   assert.equal(state.boss,undefined);
   console.log(name,state.score,state.stats.armorHits);
@@ -173,12 +203,15 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  assert.equal(shards.phase,"shards");
  assert.equal(shards.parts,0);
  assert(shards.stats.parts>=24 && shards.stats.fragments>=2*shards.stats.parts);
+ assert((await sim("fracture")).cracked>0);
+ await snap("shards");
  for(let i=0;i<4;i++){await sim("clear");await sim("next")}
  const endless=await sim("state");
  assert.equal(endless.phase,"errors");
  assert.equal(endless.cracked,72);
  await sim("clear");
- assert.equal((await sim("lose")).ended,true);
+ const lost=await sim("lose");
+ assert(lost.ended&&!lost.masked&&lost.objects===0);
  assert.equal(await page.evaluate(()=>document.body.getAnimations({subtree:true}).length),0);
  await page.click(".ivGo");
  await page.locator(".ivPiece").first().waitFor();
@@ -197,6 +230,8 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  await page.setViewportSize({width:900,height:620});
  await page.click('[aria-label="Exit game"]');
  assert.equal(await ui.count(),0);
+ assert.equal(await page.evaluate(()=>[...CSS.highlights.keys()].filter(k=>k.startsWith("cec-lift-")).length),0);
+ assert.equal(await page.locator("h1").innerText(),"EXPLORE THE FLEET");
  assert.equal(await page.evaluate(()=>document.body.getAnimations({subtree:true}).length),0);
  assert.equal(await page.locator("input").inputValue(),"keep this");
  assert.equal(await page.locator("article").count(),6);
@@ -211,5 +246,18 @@ test("page breakup, PC arrivals, six live bosses, endless waves, replay and clea
  await invoke("toggle");
  assert.equal(await ui.count(),0);
  assert.equal(await page.locator(".flight-hud").count(),0);
+ // An empty foreground must go straight to its encounter, never substitute
+ // pieces of plain background just to populate a wave.
+ await page.evaluate(()=>document.body.replaceChildren());
+ await invoke("launch");
+ await start.click();
+ await ui.waitFor();
+ const empty=await sim("clear");
+ assert.equal(empty.boss,"Destroyer");
+ assert.equal(empty.stats.parts,0);
+ assert.equal(empty.cracked,0);
+ await page.keyboard.press("Escape");
+ await start.waitFor();
+ await invoke("toggle");
  assert.deepEqual(errors,[]);
 });

@@ -45,9 +45,9 @@ On Chrome's built-in New Tab page and other protected pages, choose **Open fligh
 
 ## Play Critical Error Invasion
 
-Launch a ship and click **Start Game** on the level bar. The visible page comes apart around you. Shoot the drifting pieces, then clear both halves of each one. A CEC PC flies in at the end of each wave, transforms and starts hunting your ship.
+Launch a ship and click **Start Game** on the level bar. Raised controls, artwork and individual words lift off the page. Shoot the drifting pieces, then clear both halves of each one. A CEC PC flies in at the end of each wave, transforms and starts hunting your ship. The panels underneath stay intact until you clear the foreground and defeat Big Titan. Then the background breaks into 72 triangular shards.
 
-![Page breakup, the Dreadnaught PC transforming and Big Titan in combat](invasion.png)
+![Words lifting from the page, Dreadnaught transforming, Big Titan over the empty panels and the first background shards](invasion.png)
 
 | Control | Action |
 | --- | --- |
@@ -61,7 +61,7 @@ Launch a ship and click **Start Game** on the level bar. The visible page comes 
 
 Watch for the targeting line and move before the boss charges. Fight Destroyer, Titan, Cruiser, Dreadnaught and Battlecruiser in that order. Big Titan fires alternating rings and aimed volleys. Survive to break through the backdrop into endless mode. Scores and medals are for the current run. Normal flight progression resumes after you exit.
 
-The game builds pieces locally from the visible area when you start. It groups nearby details and uses stylized shards where it can't reproduce artwork. It skips forms, editable fields and embedded frames. The game restores the page on defeat or exit. No sign-in or additional Chrome permissions are needed.
+The game builds pieces locally from the visible area when you start. It groups words into short phrases on dense pages and approximates complex artwork on the flying pieces. It skips forms, editable fields and embedded frames. The game restores the page on defeat or exit. No sign-in or additional Chrome permissions are needed.
 
 ## Update an unpacked installation
 

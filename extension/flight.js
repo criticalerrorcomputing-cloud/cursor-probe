@@ -1479,7 +1479,7 @@ globalThis.startCecInvasion = function startCecInvasion({asset,model,draw,signal
 #cec-invasion .ivShard{filter:drop-shadow(0 0 4px #ff7d3e)}
 
  #cec-invasion { pointer-events:auto; direction:ltr; writing-mode:horizontal-tb; text-align:left }
- #cec-invasion .ivBreach,#cec-invasion .ivFaults {pointer-events:none}
+ #cec-invasion .ivFaults {pointer-events:none}
  #cec-invasion .ivPiece canvas {position:static;display:block;width:100%;height:100%}
  #cec-invasion .ivBrand {font-size:20px}
  #cec-invasion .ivBar {box-sizing:border-box}
@@ -1572,7 +1572,7 @@ globalThis.startCecInvasion = function startCecInvasion({asset,model,draw,signal
  function restoreSite(){
   for(const anim of stolen.values())anim.cancel()
   stolen.clear();debris.replaceChildren();clearFaults()
-  cover.width=cover.height=backdrop.width=backdrop.height=1
+  clearWords()
   siteParts.length=0
  }
  function clearInput(){
@@ -1664,106 +1664,135 @@ const debris=document.createElement('div')
 debris.className='ivDebris'
 debris.inert=true
 ui.insertBefore(debris,canvas)
-const backdrop=document.createElement('canvas')
-const cover=document.createElement('canvas')
-cover.className='ivBreach'
-ui.insertBefore(cover,debris)
-const holes=cover.getContext('2d')
-let coverWidth=0,coverHeight=0
-function collectParts(){
- const regions=[],layers=[]
- coverWidth=W;coverHeight=H
- const scale=Math.min(1,Math.sqrt(4000000/(W*H)))
- cover.width=backdrop.width=Math.ceil(W*scale)
- cover.height=backdrop.height=Math.ceil(H*scale)
- const cols=small?4:6, rows=small?5:4
- // Include every region, even background-only areas on sparse pages.
- const corners=Array.from({length:rows+1},(_,j)=>Array.from({length:cols+1},(_,i)=>[
-  (i+(i&&i<cols?rand(-.17,.17):0))/cols,(j+(j&&j<rows?rand(-.16,.16):0))/rows]))
- for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
-  const poly=[corners[j][i],corners[j][i+1],corners[j+1][i+1],corners[j+1][i]]
-  regions.push({poly,items:[],u:(i+.5)/cols,v:(j+.5)/rows})
+// Hide exactly the ranges that have lifted. The rest of a paragraph keeps
+// its real layout and styling, including the background behind each word.
+const liftId='cec-lift-'+crypto.getRandomValues(new Uint32Array(1))[0]
+const wordMask=globalThis.Highlight&&CSS.highlights?new Highlight():null
+const maskStyle=new CSSStyleSheet()
+maskStyle.replaceSync('::highlight('+liftId+'){color:transparent;text-shadow:none;text-decoration-color:transparent}')
+function clearWords(){
+ if(!wordMask)return
+ wordMask.clear()
+ if(CSS.highlights.get(liftId)===wordMask)CSS.highlights.delete(liftId)
+ const sheets=document.adoptedStyleSheets
+ if(sheets.includes(maskStyle))document.adoptedStyleSheets=sheets.filter(sheet=>sheet!==maskStyle)
+}
+function conceal(part){
+ if(part.range&&wordMask){
+  if(!wordMask.size){
+   document.adoptedStyleSheets=[...document.adoptedStyleSheets,maskStyle]
+   CSS.highlights.set(liftId,wordMask)
+  }
+  wordMask.add(part.range)
+  return
  }
+ const el=part.el
+ if(!el.isConnected||stolen.has(el))return
+ const hide=part.range?{webkitTextFillColor:'transparent',textShadow:'none'}:{opacity:0}
+ stolen.set(el,el.animate([hide,hide],{duration:1,fill:'both'}))
+}
+function collectParts(){
+ // Only foreground objects go into this queue. Panels, margins and empty
+ // space remain on the live page until the separate post-Titan fracture.
  const skip='script,style,noscript,template,iframe,object,embed,form,input,select,textarea,[contenteditable],[hidden],[role="textbox"],[role="combobox"],[role="searchbox"]'
  const walk=document.createTreeWalker(store,NodeFilter.SHOW_ELEMENT,{
   acceptNode(el){
-   if(el.matches(skip)||el.isContentEditable)return NodeFilter.FILTER_REJECT
-   const style=getComputedStyle(el)
-   if(style.display==='none'||style.opacity<.1||style.contentVisibility==='hidden')return NodeFilter.FILTER_REJECT
+   if(el.matches(skip)||el.isContentEditable||el.parentElement?.closest('svg'))return NodeFilter.FILTER_REJECT
+   const s=getComputedStyle(el)
+   if(s.display==='none'||s.opacity<.1||s.contentVisibility==='hidden')return NodeFilter.FILTER_REJECT
    return NodeFilter.FILTER_ACCEPT
   }
  })
+ const layers=new WeakMap()
+ const visible=(r,clip)=>r.width>=2&&r.height>=5&&r.bottom>clip.top&&r.right>clip.left&&r.top<clip.bottom&&r.left<clip.right
+ const viewport={top:0,left:0,right:W,bottom:H}
+ let words=0
  for(let el=store,inspected=0;el&&inspected++<12000;el=walk.nextNode()){
-  if(el.isContentEditable||el.closest('svg')&&el.localName!=='svg')continue
-  const box=el.getBoundingClientRect()
-  if(box.width<4||box.height<4||box.bottom<0||box.right<0||box.top>H||box.left>W)continue
-  const style=getComputedStyle(el)
-  if(style.visibility!=='visible'||style.opacity<.1)continue
-  const img=el.matches('img,canvas,video')
-  const text=Array.from(el.childNodes).filter(n=>n.nodeType===3&&n.data.trim())
-  const solid=el!==store&&(style.backgroundColor!=='rgba(0, 0, 0, 0)'||parseFloat(style.borderTopWidth)>0)
-  if(!img&&!text.length&&!solid&&el.localName!=='svg')continue
-  const x=limit(box.left+box.width*.5,0,W-1),y=limit(box.top+box.height*.5,0,H-1)
-  const item={el,box,img,text,solid,style}
-  layers.push(item)
-  const region=regions[Math.floor(y/H*rows)*cols+Math.floor(x/W*cols)]
-  region.items.push(item)
- }
- // A heading, tile, or picture lifts as one object. Nearby small words and
- // decoration travel together instead of spawning thousands of tiny enemies.
- for(const region of regions){
-  const {u,v,items}=region
-  const featured=items.find(item=>item.img&&item.box.width>20&&item.box.height>20)||
-   items.find(item=>item.el.matches('h1,h2,h3,button,a')&&item.text.length&&!item.el.childElementCount)
-  if(featured&&items.length>1){
-   featured.separate=true
-   items.splice(items.indexOf(featured),1)
-   const r=featured.box
-   siteParts.push({items:[featured],u:limit((r.x+r.width/2)/W,.02,.98),v:limit((r.y+r.height/2)/H,.02,.98),img:featured.img})
+  if(el.isContentEditable)continue
+  const parent=layers.get(el.parentElement)
+  const clip=parent?.clip||viewport
+  const style=getComputedStyle(el),box=el.getBoundingClientRect()
+  const raised=style.position==='fixed'||style.position==='sticky'
+  const layer=(parent?.layer||0)+(Number(style.zIndex)||0)+(raised?1:0)
+  const cropX=style.overflowX!=='visible',cropY=style.overflowY!=='visible'
+  layers.set(el,{layer,clip:el===store?viewport:{
+   top:cropY?Math.max(box.top,clip.top):clip.top,bottom:cropY?Math.min(box.bottom,clip.bottom):clip.bottom,
+   left:cropX?Math.max(box.left,clip.left):clip.left,right:cropX?Math.min(box.right,clip.right):clip.right
+  }})
+  if(style.visibility!=='visible'||(!visible(box,clip)&&style.display!=='contents'&&el!==store))continue
+  const img=el.matches('img,canvas,video,svg')
+  const button=el.matches('button,[role="button"]')&&!el.childElementCount&&el.textContent.trim()
+  const add=(bounds,range=null)=>{
+   const w=bounds.width,h=bounds.height
+   const u=limit((bounds.x+w/2)/W,.01,.99),v=limit((bounds.y+h/2)/H,.01,.99)
+   siteParts.push({el,box:bounds,style,img,range,layer,w,h,u,v})
   }
-  siteParts.push(region)
- }
- // Draw in document order before clipping. A long line or a wide photo can
- // span several pieces without being cropped to the tile containing its center.
- const g=backdrop.getContext('2d')
- g.scale(scale,scale)
- // Preserve foreground contrast when the page inherits its background.
- const pageColor=getComputedStyle(store).backgroundColor
- const base=pageColor==='rgba(0, 0, 0, 0)'?getComputedStyle(document.documentElement).backgroundColor:pageColor
- if(!store.isContentEditable){
-  g.fillStyle=base==='rgba(0, 0, 0, 0)'?(getComputedStyle(store).colorScheme==='dark'?'#101326':'#fff'):base
-  for(const region of regions)if(region.items.length){
-   const {poly}=region
-   g.beginPath()
-   for(const [u,v] of poly)g.lineTo(u*W,v*H)
-   g.fill()
+  if(img||button){
+   if(box.width<8||box.height<8||el.matches('img')&&!el.naturalWidth)continue
+   add(box)
+   continue
+  }
+  // A short label sheds individual words. On prose-heavy pages gather
+  // adjacent words into readable runs on the same line to bound wave length.
+  for(const node of el.childNodes){
+   if(node.nodeType!==3||!node.data.trim())continue
+   let run=null,count=0
+   const group=node.length>75||words>60?5:1
+   const flush=()=>{
+    if(run)add(run.getBoundingClientRect(),run)
+    run=null;count=0
+   }
+   const range=document.createRange()
+   for(const match of node.data.matchAll(/\S+/gu)){
+    if(++words>5000)break
+    range.setStart(node,match.index)
+    range.setEnd(node,match.index+match[0].length)
+    const r=range.getBoundingClientRect()
+    if(r.top>clip.bottom&&style.writingMode==='horizontal-tb')break
+    if(!visible(r,clip))continue
+    if(run){
+     const prev=run.getBoundingClientRect()
+     // Keep punctuation with its word so a lone dot never becomes an enemy.
+     const separator=/^[·•|/,:;.—–-]+$/.test(match[0])
+     if((count>=group&&!separator)||Math.abs(prev.y-r.y)>3||Math.max(prev.right,r.right)-Math.min(prev.left,r.left)>260)flush()
+    }
+    if(!run)run=range.cloneRange()
+    else run.setEnd(node,range.endOffset)
+    count++
+   }
+   flush()
   }
  }
- for(const item of layers)if(!item.separate)drawItem(g,item)
 }
-function drawRegion(region){
- const {poly}=region
- holes.beginPath()
- for(const [u,v] of poly)holes.lineTo(u*cover.width,v*cover.height)
- holes.closePath()
- holes.fillStyle='#09091b'
- holes.fill()
- holes.strokeStyle='#443160'
- holes.lineWidth=1
- holes.stroke()
+function drawLabel(g,value,style,x,y,w,h){
+ const transform=style.textTransform
+ if(transform==='uppercase')value=value.toUpperCase()
+ if(transform==='lowercase')value=value.toLowerCase()
+ if(transform==='capitalize')value=value.replace(/(^|\s)\S/g,c=>c.toUpperCase())
+ g.font=style.fontStyle+' '+style.fontWeight+' '+style.fontSize+' '+style.fontFamily
+ g.textBaseline='middle';g.textAlign='center'
+ if(style.letterSpacing!=='normal')g.letterSpacing=style.letterSpacing
+ const [r,green,b]=style.color.match(/[\d.]+/g)||[]
+ const dark=.21*r+.72*green+.07*b<100
+ g.fillStyle=dark||style.color==='rgba(0, 0, 0, 0)'?'#c6f9ff':style.color
+ g.fillText(value,x+w/2,y+h/2,w)
 }
-function drawItem(g,item,ink){
- const {el,box:r,style:s,img,text,solid}=item
- if(!el.isConnected)return
+function drawObject(g,item){
+ const {el,box:r,style:s}=item
  const {x,y,width:w,height:h}=r
- if(solid){
-  g.fillStyle=s.backgroundColor
-  g.beginPath()
-  g.roundRect(x,y,w,h,Math.max(0,parseFloat(s.borderRadius)||0))
-  g.fill()
-  if(parseFloat(s.borderTopWidth)){g.strokeStyle=s.borderTopColor;g.stroke()}
+ if(item.range){
+  drawLabel(g,item.range.toString().trim().replace(/\s+/g,' '),s,x,y,w,h)
+  return
  }
- if(img){
+ g.fillStyle=s.backgroundColor
+ g.beginPath();g.roundRect(x,y,w,h,Math.max(0,parseFloat(s.borderRadius)||0))
+ g.fill();g.clip()
+ if(!item.img){
+  drawLabel(g,el.textContent.trim(),s,x,y,w,h)
+  return
+ }
+
+ if(el.localName!=='svg'){
   try{
    g.save()
    const iw=el.naturalWidth||el.videoWidth||el.width,ih=el.naturalHeight||el.videoHeight||el.height
@@ -1771,91 +1800,57 @@ function drawItem(g,item,ink){
    const dw=s.objectFit==='fill'?w:iw*ratio,dh=s.objectFit==='fill'?h:ih*ratio
    g.beginPath();g.rect(x,y,w,h);g.clip()
    g.drawImage(el,x+(w-dw)*.5,y+(h-dh)*.5,dw,dh)
+   return
   }catch{}finally{g.restore()}
- }else if(el.localName==='svg'){
+ }else{
   const view=el.viewBox?.baseVal
-  if(view?.width&&view.height){
+  if(view?.width&&view.height&&el.querySelector('path[d]')){
    g.save();g.translate(x,y);g.scale(w/view.width,h/view.height);g.translate(-view.x,-view.y)
-   for(const p of Array.from(el.querySelectorAll('path')).slice(0,60)){
+   let painted=false
+   for(const p of Array.from(el.querySelectorAll('path[d]')).slice(0,60)){
     const path=new Path2D(p.getAttribute('d')||''),paint=getComputedStyle(p)
-    if(paint.fill!=='none'){g.fillStyle=paint.fill;g.fill(path)}
-    if(paint.stroke!=='none'){g.strokeStyle=paint.stroke;g.lineWidth=parseFloat(paint.strokeWidth)||1;g.stroke(path)}
+    if(paint.fill!=='none'){g.fillStyle=paint.fill;g.fill(path);painted=true}
+    if(paint.stroke!=='none'){g.strokeStyle=paint.stroke;g.lineWidth=parseFloat(paint.strokeWidth)||1;g.stroke(path);painted=true}
    }
    g.restore()
+   if(painted)return
   }
  }
- g.font=s.fontStyle+' '+s.fontWeight+' '+s.fontSize+' '+s.fontFamily
- g.fillStyle=ink||s.color;g.textBaseline='middle'
- for(const node of text){
-  if(!node.isConnected)continue
-  const range=document.createRange()
-  range.selectNodeContents(node)
-  const lines=Array.from(range.getClientRects()).filter(line=>line.width&&line.height)
-  let start=0
-  for(const line of lines.slice(0,36)){
-   if(line.y>H)break
-   const end=lines.length===1?node.length:Math.min(node.length,start+Math.max(1,Math.round(line.width/(parseFloat(s.fontSize)*.49))))
-   const value=node.data.slice(start,end).trim()
-   if(line.bottom>0)g.fillText(s.textTransform==='uppercase'?value.toUpperCase():value,line.x,line.y+line.height/2,line.width)
-   start=end
-  }
- }
+ // External SVG references and unavailable video frames still need a visible target.
+ g.fillStyle='#86f3ff'
+ g.beginPath();g.moveTo(x+w/2,y);g.lineTo(x+w,y+h/2)
+ g.lineTo(x+w/2,y+h);g.lineTo(x,y+h/2);g.fill()
 }
 function takePart(){
  const first=wave===1&&spawnIndex===0
  const rank=p=>{
   const dx=Math.abs(p.u*W-P.x),dy=P.y-p.v*H
-  return (first?(dy>90?1000:0)-dx+dy*.25:(Math.hypot(dx,dy)>145?500:0)-Math.hypot(dx,dy)*.18)
-    +(p.items.length?100:0)+(p.img?30:0)
+  if(first)return (dy>90?1000:0)-dx+dy*.25
+  return (Math.hypot(dx,dy)>Math.min(146,W*.3)?3000:0)+
+   (p.img===!!(spawnIndex%2)?300:0)+Math.min(250,p.w+p.h)
  }
- const part=siteParts.reduce((a,b)=>rank(a)>=rank(b)?a:b)
- siteParts.splice(siteParts.indexOf(part),1)
- const {poly,items}=part
- const src=items[0]?.box
- const xs=poly?poly.map(([u])=>u*coverWidth):[src.x,src.right]
- const ys=poly?poly.map(([,v])=>v*coverHeight):[src.y,src.bottom]
- const left=Math.max(0,Math.min(...xs)),top=Math.max(0,Math.min(...ys))
- const w=Math.max(12,Math.min(coverWidth,Math.max(...xs))-left)
- const h=Math.max(12,Math.min(coverHeight,Math.max(...ys))-top)
- const x=(left+w/2)*W/coverWidth,y=(top+h/2)*H/coverHeight
- const image=document.createElement('canvas'),resolution=Math.min(1.5,540/Math.max(w,h))
+ // Finish raised controls and labels before artwork underneath them.
+ const best=siteParts.reduce((a,b)=>a.layer!==b.layer?(a.layer>b.layer?a:b):rank(a)>=rank(b)?a:b)
+ siteParts.splice(siteParts.indexOf(best),1)
+ const live=best.range?best.range.getBoundingClientRect():best.el.getBoundingClientRect()
+ if(live.width&&live.height&&best.el.isConnected)best.box=live
+ const {width:w,height:h,left,top}=best.box
+ const x=limit(left+w/2,0,W),y=limit(top+h/2,topEdge,bottomEdge)
+ const image=document.createElement('canvas'),resolution=Math.min(2,640/Math.max(w,h))
  image.width=Math.ceil(w*resolution);image.height=Math.ceil(h*resolution)
  const g=image.getContext('2d')
  g.scale(resolution,resolution);g.translate(-left,-top)
- if(poly){
-  g.beginPath()
-  for(const [u,v] of poly)g.lineTo(u*coverWidth,v*coverHeight)
-  g.closePath();g.clip()
-  const shade=g.createLinearGradient(left,top,left+w,top+h)
-  shade.addColorStop(0,'#251e42');shade.addColorStop(1,'#0e1831')
-  g.fillStyle=shade;g.fill()
-  for(let n=0;n<14;n++){g.fillStyle='#87defe80';g.fillRect(left+rand(0,w),top+rand(0,h),1.5,1.5)}
-  g.drawImage(backdrop,0,0,coverWidth,coverHeight)
-  drawRegion(part)
- }else{
-  const item=items[0],el=item.el
-  const label=!item.img&&!item.solid
-  if(label){
-   g.fillStyle='#19142e'
-   g.beginPath();g.roundRect(left,top,w,h,6);g.fill()
-  }
-  drawItem(g,item,label?'#a7f5ff':null)
-  if(el.isConnected&&!el.childElementCount&&!stolen.has(el)){
-   stolen.set(el,el.animate([{opacity:0},{opacity:0}],{duration:1,fill:'both'}))
-  }
- }
- if(poly){
-  g.beginPath()
-  for(const [u,v] of poly)g.lineTo(u*coverWidth,v*coverHeight)
-  g.closePath();g.lineWidth=3;g.strokeStyle='#ff73b4';g.stroke()
- }
+ drawObject(g,best)
+ conceal(best)
  const node=document.createElement('div')
  node.className='ivPiece'
+ node.dataset.kind=best.range?'word':best.img?'art':'control'
  node.style.width=w+'px';node.style.height=h+'px'
  node.append(image)
  debris.append(node)
  spark(x,y,'#ff8e5e',12,94)
- return {x,y,w,h,node,scale:limit((small?88:144)/Math.max(w,h),.08,1.3)}
+ const scale=limit((small?83:134)/Math.max(w,h),.08,Math.min(2,Math.max(1.3,20/h)))
+ return {x,y,w,h,node,scale}
 }
 
 function breakPiece(a,side){
@@ -1936,8 +1931,10 @@ facets.sort((a,b)=>Math.hypot(a.u-.5,a.v-.5)-Math.hypot(b.u-.5,b.v-.5))
 function clearFaults(){
  cracked=0;dirty=false
  faultLayer.width=1;faultLayer.height=1
+ texture.width=texture.height=1;delete texture.dataset.drawn
 }
-// The intact backdrop and the flying triangles use the same texture.
+// Sample only the remaining panel colors for the tumbling triangles.
+// The unbroken areas stay transparent over the real site.
 const texture=document.createElement('canvas')
 function facetScale(a){
  const t=limit(a.age/.74,0,1)
@@ -1987,6 +1984,23 @@ function paintFaults(){
   const grad=t.createRadialGradient(w*.63,h*.41,0,w*.56,h*.54,Math.max(w,h)*.76)
   grad.addColorStop(0,'#2c1a46');grad.addColorStop(.45,'#131532');grad.addColorStop(1,'#070816')
   t.fillStyle=grad;t.fillRect(0,0,w,h)
+  t.save()
+  t.scale(w/W,h/H)
+  // Sample the shell only after the last encounter. No foreground text or
+  // image can reappear in the shards. Do not fetch CSS background URLs.
+  const boxes=store.querySelectorAll('main,section,article,header,nav,aside,footer,div,li,table,td')
+  for(let i=0;i<Math.min(boxes.length,5000);i++){
+   const el=boxes[i]
+   if(el.closest('form,[contenteditable],[hidden]')||stolen.has(el))continue
+   const rect=el.getBoundingClientRect()
+   if(rect.width<8||rect.height<8||rect.right<0||rect.bottom<0||rect.x>W||rect.y>H)continue
+   const s=getComputedStyle(el)
+   if(s.backgroundColor==='rgba(0, 0, 0, 0)'||s.visibility!=='visible'||s.opacity<.1)continue
+   t.fillStyle=s.backgroundColor
+   t.beginPath();t.roundRect(rect.x,rect.y,rect.width,rect.height,parseFloat(s.borderRadius)||0);t.fill()
+  }
+  t.restore()
+  t.fillStyle='#0c0a2655';t.fillRect(0,0,w,h)
   for(const [u,v,s] of stars){
    t.fillStyle=s>1.3?'#c8f8ff':'#baaef1'
    t.fillRect(u*w,v*h,s,s)
@@ -1994,9 +2008,8 @@ function paintFaults(){
   texture.dataset.drawn='yes'
  }
  const g=faultCtx
- g.fillStyle='#000';g.fillRect(0,0,w,h)
- if(cracked===facets.length)return
- g.drawImage(texture,0,0)
+ g.clearRect(0,0,w,h);g.fillStyle='#000'
+ if(cracked===facets.length){g.fillRect(0,0,w,h);return}
  for(let i=0;i<cracked;i++){
   g.beginPath()
   for(const [u,v] of facets[i].points)g.lineTo(u*w,v*h)
