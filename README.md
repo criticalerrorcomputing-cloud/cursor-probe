@@ -16,7 +16,7 @@ Set **Speed** at the top of the popup from 0.5× to 3×. The slider adjusts both
 - **Pet Probe** by clicking him in the hangar. He’ll roll over and say hello. You can also click him when he’s parked on an empty part of a page. Page clicks still pass through. The roll respects reduced motion.
 - **Wander when idle** gives Probe ten seconds to settle. He then glides around for about a minute, easing into each flight and slowing down to land. Every 15 seconds he pauses for a quip or a silent “♪ doo doo doo ♫” before eventually finding a place to nap. Move the mouse or steer to take over. Explore pauses wandering and restores your preference when you return to Mouse + arrows. Wandering starts disabled if the system requests reduced motion.
 - **Wingmen** adds two miniature copies of your current ship. Each leaves a short blue trail that follows its own path through turns and doubles in length and turns gold on boost. Both tuck in at screen edges. This starts off and works with every ship.
-- **Flight log** shows distance, flight time, pulses and eight achievements. Try petting Probe, boosting for five seconds or flying 2,000 pixels in formation. Accumulated progress stays in this Chrome profile. The standalone preview keeps it only until reload.
+- **Flight log** shows distance, flight time, pulses and eight achievements. Try petting Probe, boosting for five seconds or flying 2,000 pixels in formation. Website flights and the extension’s flight preview share one log in this Chrome profile. The level bar, achievements and base ship unlocks all use that log. Opening the standalone HTML file outside Chrome’s extension uses temporary progress.
 
 ![Probe and two wingmen flying in formation](formation.png)
 
@@ -70,6 +70,8 @@ The game builds pieces locally from the visible area when you start. It groups w
 Extract the latest [Cursor-Probe.zip](https://github.com/criticalerrorcomputing-cloud/cursor-probe/releases/latest/download/Cursor-Probe.zip) over the existing extension folder. Click **Reload extension** in the popup, then refresh your website. If upgrading from 0.2.0, use the circular reload arrow on the Cursor Probe card at `chrome://extensions` the first time.
 
 Windows users can optionally put both files from [windows](windows/) beside the installed `manifest.json`. Double-click **Update Cursor Probe.cmd** to check the latest release, verify the ZIP against GitHub's SHA-256 digest and update the installed files. The helper runs only when you open it. If Windows blocks the script, use the ZIP instructions above.
+
+Keep the same unpacked folder and Chrome profile. Removing the extension clears its local data. Starting with 0.15.3, **Reload extension** asks running flights to save and dock first. When updating from an earlier build, refresh any tabs that still had a ship flying to clear the old overlay. A disconnected tab in older versions could display repeat unlocks and count distance that never reached the log.
 
 ## Pick a ship
 
@@ -130,7 +132,7 @@ With Node.js 22 or newer, run these from the repository root.
 ```sh
 npm install --no-save playwright
 npx playwright install chromium
-node --test tests/chrome.cjs tests/invasion.cjs
+node --test tests/chrome.cjs tests/invasion.cjs tests/progress.cjs
 ```
 
 To use an existing Chrome for Testing installation, set `CHROME_PATH` to its executable. The tests launch a disposable headless profile. A test-only copy has permission to run on a simulated loopback page so the popup can launch without pressing a browser toolbar button. The distributed extension uses `activeTab`.

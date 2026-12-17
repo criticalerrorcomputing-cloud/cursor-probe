@@ -422,15 +422,36 @@ function setupControls() {
   };
 }
 
+// A browser reload invalidates the scripts already running in other tabs.
+// Ask our own flights to settle their last counters before reloading.
+async function reloadExtension() {
+  get("#reload").disabled = true;
+  try {
+    const tabs = await chrome.tabs.query({discarded:false});
+    const receipts = tabs.filter(tab => !tab.frozen && tab.id >= 0).map(({id}) =>
+      chrome.tabs.sendMessage(id, {command:"dock-for-reload"}).catch(() => {}));
+    for (const view of chrome.extension.getViews({type:"tab"})) {
+      receipts.push(view.cursorProbe?.stop());
+    }
+    await Promise.race([Promise.allSettled(receipts), new Promise(resolve => setTimeout(resolve, 2000))]);
+    chrome.runtime.reload();
+  } catch {
+    get("#reload").disabled = false;
+    notice("Reload failed. Try reloading Cursor Probe in chrome://extensions.");
+  }
+}
+
 async function init() {
   let ship = "probe";
   if (installed) {
-    const prefs = await chrome.storage.local.get({ ship, ...settings, totals:{} });
     const files = await chrome.storage.local.get(Object.keys(skinStore));
     for (const id of Object.keys(skinStore)) {
       const asset = await readSkin(files[id],id);
       if (asset) addSkin(asset);
     }
+    // Read progress after the asynchronous skin checks, immediately before
+    // subscribing, so a level earned during startup isn't missed.
+    const prefs = await chrome.storage.local.get({ ship, ...settings, totals:{} });
     if (owned.has(prefs.ship) || canFly(prefs.ship, prefs.totals)) ship = prefs.ship;
     settings.speed = prefs.speed;
     settings.explore = prefs.explore;
@@ -449,7 +470,7 @@ async function init() {
   } else {
     get("footer").hidden = false;
     get("footer small").textContent = "v" + chrome.runtime.getManifest().version;
-    get("#reload").onclick = () => chrome.runtime.reload();
+    get("#reload").onclick = reloadExtension;
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     tabId = tab.id;
     const result = await request("status");
@@ -469,7 +490,7 @@ async function init() {
     launch.disabled = true;
     try {
       if (preview) {
-        cursorProbe.stop();
+        await cursorProbe.stop();
         active = active === selected ? null : await cursorProbe.start(model, settings);
         update();
       } else if (previewOnly) {

@@ -56,6 +56,12 @@ globalThis.readSkin = async (text, expected) => {
 
 // Only aggregate counters are kept. Never store URLs, page text or positions.
 globalThis.flightBook = {
+  // Chrome clears runtime.id in already-injected scripts on extension reload.
+  // Only a hangar that started standalone may ever use the in-memory book.
+  extensionId: globalThis.chrome?.runtime?.id,
+  connected() {
+    return !this.extensionId || globalThis.chrome?.runtime?.id === this.extensionId;
+  },
   badges: [
     ["First Contact", "Complete a landing", "landings", 1],
     ["Good Bot", "Pet Probe", "pets", 1],
@@ -80,7 +86,10 @@ globalThis.flightBook = {
     return {totals, unlocked, levelUp};
   },
   async credit(delta) {
-    if (globalThis.chrome?.runtime?.id) return chrome.runtime.sendMessage({command:"credit", delta});
+    if (this.extensionId) {
+      if (!this.connected()) return null;
+      return chrome.runtime.sendMessage({command:"credit", delta});
+    }
     const result = this.merge(this.totals, delta);
     this.totals = result.totals;
     this.onchange?.(result.totals);

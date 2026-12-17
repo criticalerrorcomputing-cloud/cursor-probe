@@ -291,7 +291,10 @@ globalThis.cursorProbe = (() => {
     root.append(hud);
     const position = positionHud(hud, meter, cards, saved, storage);
 
-    let flown = initial || 0, rank = pilotRank({distance:flown});
+    let flown = initial.distance || 0, rank = pilotRank(initial);
+    let announcedLevel = rank.level;
+    const earned = new Set(flightBook.badges.filter(([, , key, goal]) =>
+      (initial[key] || 0) >= goal).map(([name]) => name));
     let next = pilotRanks[rank.level], lastStep = -1, medalTimer, unlockTimer;
     function paint() {
       const progress = next ? (flown-rank.distance)/(next.distance-rank.distance) : 1;
@@ -318,6 +321,11 @@ globalThis.cursorProbe = (() => {
         rank = pilotRank({distance:flown});
         next = pilotRanks[rank.level];
         lastStep = -1;
+        if (!panel.hidden) {
+          clearTimeout(unlockTimer);
+          panel.hidden = true;
+          position.measureCards();
+        }
       }
       paint();
       return crossed;
@@ -354,7 +362,13 @@ globalThis.cursorProbe = (() => {
         if (distance > flown) advance(distance-flown);
       },
       announce({unlocked, levelUp}) {
-        if (levelUp) celebrate(levelUp);
+        // A late reply from a previous save must not roll back the HUD.
+        if (levelUp && levelUp.level === rank.level && levelUp.level > announcedLevel) {
+          announcedLevel = levelUp.level;
+          celebrate(levelUp);
+        }
+        unlocked = unlocked.filter(name => !earned.has(name));
+        for (const name of unlocked) earned.add(name);
         if (unlocked.length) {
           medal.textContent = "★ " + unlocked.join(" · ");
           medal.hidden = false;
@@ -367,8 +381,10 @@ globalThis.cursorProbe = (() => {
   }
   let session;
   function stop() {
-    session?.abort();
+    const previous = session;
     session = null;
+    previous?.abort();
+    return previous?.saved;
   }
 
   async function start(asset, options = {}) {
@@ -520,7 +536,7 @@ globalThis.cursorProbe = (() => {
       ship.width = ship.height = 280;
       ship.style.cssText = "width:104px;height:104px;margin:-52px";
     }
-    const storage = globalThis.chrome?.storage;
+    const storage = flightBook.extensionId ? chrome.storage : null;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let speed = 1, explore = !reduced, wingmen = false;
     let draw;
@@ -533,7 +549,7 @@ globalThis.cursorProbe = (() => {
     }
     if (signal.aborted) return null;
     document.documentElement.append(host);
-    const hud = createFlightHud(root, (options.totals || flightBook.totals).distance, signal, reduced,
+    const hud = createFlightHud(root, options.totals || flightBook.totals, signal, reduced,
       storage ? options.hudPosition : previewPosition, storage);
     const keys = new Set();
     let arrowsOnly = options.arrowsOnly === true;
@@ -558,18 +574,19 @@ globalThis.cursorProbe = (() => {
     function count(key, amount = 1) {
       delta[key] = (delta[key] || 0) + amount;
     }
-    async function save() {
-      if (!Object.keys(delta).length) return;
+    function save() {
+      if (!Object.keys(delta).length || !flightBook.connected()) return;
       const batch = delta;
       delta = {};
       lastSave = performance.now();
-      try {
-        const result = await flightBook.credit(batch);
-        if (!result || signal.aborted || document.hidden) return;
+      // The worker commits batches in order. Docking and Reload extension
+      // can wait for the last receipt before switching ships or contexts.
+      controller.saved = flightBook.credit(batch).then(result => {
+        if (!result || signal.aborted || !flightBook.connected()) return;
+        hud.sync(result.totals.distance + (delta.distance || 0));
+        if (document.hidden) return;
         hud.announce(result);
-      } catch {
-        // Reloading an unpacked extension can invalidate the old tab's port.
-      }
+      }).catch(() => { if (!signal.aborted && !flightBook.connected()) stop(); });
     }
 
     // Copy the leader's last raster only on pose changes. A damped heading
@@ -836,7 +853,17 @@ globalThis.cursorProbe = (() => {
         });
       };
       storage.onChanged.addListener(changed);
-      signal.addEventListener("abort", () => storage.onChanged.removeListener(changed));
+      const beforeReload = (message, sender, reply) => {
+        if (message.command !== "dock-for-reload" || sender.id !== flightBook.extensionId) return;
+        Promise.resolve(stop()).then(() => reply(true));
+        return true;
+      };
+      chrome.runtime.onMessage.addListener(beforeReload);
+      signal.addEventListener("abort", () => {
+        if (!flightBook.connected()) return;
+        storage.onChanged.removeListener(changed);
+        chrome.runtime.onMessage.removeListener(beforeReload);
+      });
     }
 
     function place(node, px, py) {
@@ -966,7 +993,7 @@ globalThis.cursorProbe = (() => {
 
     function tick() {
       raf = 0;
-      if (!host.isConnected) return stop();
+      if (!host.isConnected || !flightBook.connected()) return stop();
       const now = performance.now();
       const dt = (now-last)/1000;
       const [vx, vy] = direction();
@@ -1110,6 +1137,7 @@ globalThis.cursorProbe = (() => {
     }
     function listen(event, fn) {
       window.addEventListener(event, e => {
+        if (!flightBook.connected()) return stop();
         if (!playing || event === "pagehide") fn(e);
       }, { capture: true, signal });
     }
@@ -1163,6 +1191,9 @@ globalThis.cursorProbe = (() => {
       wake();
     });
     listen("pointerlockchange", () => { cursorDirty = true; wake(); });
+    // Wake a suspended overlay from an earlier extension version on relaunch.
+    window.dispatchEvent(new Event("cec-probe-launch"));
+    listen("cec-probe-launch", () => {});
     function endGrab() {
       if (!grab) return;
       const {id, moving, hudTarget} = grab;
